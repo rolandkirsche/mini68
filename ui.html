@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINI-68 Einplatinenrechner</title>
+<meta name="claude:search" content="MINI-68 ist die Browser-Emulation eines selbst entworfenen Einplatinenrechners mit Motorola-6800-CPU. Man bedient einen Maschinenmonitor im Terminal, schaltet Schalter, beobachtet LEDs und schreibt 6800-Assemblerprogramme. Grüne Platine, Retro-Computer, Trainer.">
+<style>
+:root{--bg:#ece8df;--fg:#1f2320;--panel:#fbf9f4;--line:#c9c3b5;--pcb:#1e5b3c;--silk:#e8efe4;--accent:#1e5b3c}
+@media(prefers-color-scheme:dark){:root{--bg:#161917;--fg:#e4e6e1;--panel:#202421;--line:#3a403b;--accent:#6fd39b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:16px}
+main{max-width:1200px;margin:auto;display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:16px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+pre,textarea,.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+button,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.board{background:var(--pcb);color:var(--silk);border-radius:12px;padding:16px;position:relative;box-shadow:0 3px 12px #0004}
+.board h1{margin:0;font:700 22px ui-monospace,Menlo,monospace;letter-spacing:3px}
+.board small{opacity:.75}
+.chips{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:16px 4px}
+.chip{background:#17181a;color:#c9ccc8;text-align:center;padding:9px 4px;border-radius:3px;font:600 13px ui-monospace,Menlo,monospace;
+ border-top:4px dotted #b9b9a8;border-bottom:4px dotted #b9b9a8}
+.chip span{display:block;font-weight:400;font-size:11px;opacity:.65}
+.row{display:flex;gap:7px;justify-content:space-between;margin:6px 2px}
+.led,.sw{flex:1;display:flex;flex-direction:column;align-items:center;font-size:11px;gap:4px}
+.led i{width:17px;height:17px;border-radius:50%;background:#4a1512;border:2px solid #0006}
+.led i.on{background:#ff4a36;box-shadow:0 0 12px 3px #ff4a36aa}
+.sw button{width:22px;height:36px;padding:2px;border-radius:4px;background:#b8362a;border:1px solid #0007;display:flex;flex-direction:column;justify-content:flex-end}
+.sw button::after{content:"";height:14px;background:#eee;border-radius:2px}
+.sw button[aria-pressed=true]{justify-content:flex-start}
+.keys{display:flex;gap:10px;margin-top:14px}
+.keys button{flex:1;background:#ddd8ca;color:#222;font-weight:700;border:0;box-shadow:0 3px 0 #0006}
+.keys button:active{transform:translateY(2px);box-shadow:0 1px 0 #0006}
+.right{display:flex;flex-direction:column;gap:10px;min-width:0}
+#term{margin:0;background:#07110a;color:#69f59a;border-radius:10px;padding:14px;height:440px;overflow:auto;font-size:13px;line-height:1.35;white-space:pre;cursor:text;border:3px solid #2a2d2b}
+#term:focus-within{border-color:#69f59a88}
+#cur{background:#69f59a;color:#07110a}
+#kbd{position:fixed;resize:none;opacity:0;left:0;bottom:0;width:1px;height:1px;font-size:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#regs{font-size:13px;white-space:pre-wrap}
+.wide{grid-column:1/-1}
+#src,#bsrc{width:100%;height:330px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:13px;tab-size:8;white-space:pre}
+#msg{white-space:pre-wrap;margin:8px 0 0}
+details pre{overflow:auto;max-height:340px;font-size:12px}
+table{border-collapse:collapse}td{padding:2px 14px 2px 0;vertical-align:top}
+h2{font-size:15px;margin:0 0 8px}
+</style></head><body>
+<main>
+<section>
+ <div class="board">
+  <h1>MINI-68</h1><small>Einplatinenrechner · Eigenentwurf</small>
+  <div class="chips">
+   <div class="chip">MC6800<span>CPU · 1 MHz</span></div>
+   <div class="chip">MC6850<span>ACIA $8000</span></div>
+   <div class="chip">62256<span>32K RAM $0000</span></div>
+   <div class="chip">27128<span>16K ROM $C000</span></div>
+  </div>
+  <div>LEDs $8010</div><div class="row" id="leds"></div>
+  <div style="margin-top:10px">Schalter $8011</div><div class="row" id="sws"></div>
+  <div class="keys"><button id="reset">RESET</button><button id="nmi">NMI (Stop)</button><button id="irq">IRQ</button></div>
+ </div>
+ <div class="panel" style="margin-top:12px">
+  <div class="bar" style="margin-bottom:8px">
+   <button id="run">Anhalten</button><button id="step">Einzelschritt</button>
+   <select id="speed" aria-label="Takt"><option value="0.00001">10 Hz</option><option value="0.001">1 kHz</option><option value="1" selected>1 MHz (original)</option><option value="10">10 MHz</option></select>
+  </div>
+  <div class="mono" id="regs"></div>
+ </div>
+</section>
+<section class="right">
+ <pre id="term" tabindex="-1" aria-label="Terminal"></pre>
+ <textarea id="kbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Terminaleingabe"></textarea>
+ <div class="bar"><span>Ins Terminal klicken und tippen. Einfügen (Cmd+V) geht auch, z.&nbsp;B. für S-Records.</span></div>
+ <div class="panel"><table class="mono">
+  <tr><td>D 0100</td><td>Speicher anzeigen</td></tr><tr><td>M 0100</td><td>ändern (Enter = weiter, . = Ende)</td></tr>
+  <tr><td>G 0100</td><td>starten (G ohne Adresse = weiter)</td></tr><tr><td>R</td><td>Register</td></tr>
+  <tr><td>F 0200 02FF 00</td><td>füllen</td></tr><tr><td>L</td><td>S-Records laden</td></tr><tr><td>B</td><td>MINI-BASIC starten</td></tr></table></div>
+</section>
+<section class="panel wide">
+ <h2>MINI-BASIC</h2>
+ <div class="bar" style="margin-bottom:8px">
+  <select id="bex" aria-label="BASIC-Beispiel"></select>
+  <button id="bgo">Eintippen und starten</button>
+ </div>
+ <textarea id="bsrc" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="BASIC-Programm" style="height:230px"></textarea>
+ <p>Befehle: PRINT INPUT IF&nbsp;THEN GOTO GOSUB RETURN FOR&nbsp;TO&nbsp;STEP NEXT POKE REM END STOP LET LIST RUN NEW BYE<br>
+ Funktionen: PEEK ABS RND CHR$ · Rechnen: + − * / % und Vergleiche · Ganzzahlen −32768 bis 32767 · Variablen A–Z<br>
+ ESC bricht ab, BYE führt zum Monitor, B bringt dich zurück (das Programm bleibt erhalten).</p>
+ <details><summary>Speicherbelegung und Listing des BASIC</summary><p>Zeropage, $0D00–$0FFF und Programm ab $1000 gehören dem BASIC.</p><pre id="blst"></pre></details>
+</section>
+<section class="panel wide">
+ <h2>Eigene Programme (6800-Assembler)</h2>
+ <div class="bar" style="margin-bottom:8px">
+  <select id="ex" aria-label="Beispiel"></select>
+  <button id="go">Assemblieren und starten</button><button id="asm">Nur laden</button>
+ </div>
+ <textarea id="src" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="Quelltext"></textarea>
+ <div class="mono" id="msg" role="status"></div>
+ <details><summary>Listing des Programms</summary><pre id="lst"></pre></details>
+ <details><summary>Listing des Monitors (MINIMON)</summary><pre id="mlst"></pre></details>
+</section>
+</main>
+<script>
+/*CORE*/
+const MONITOR = /*MONITOR*/;
+const EXAMPLES = /*EXAMPLES*/;
+const BASIC = /*BASIC*/;
+const BEXAMPLES = /*BEXAMPLES*/;
+const $ = (id) => document.getElementById(id);
+const m = new Machine(MONITOR, BASIC), cpu = m.cpu;
+
+// ---- Terminal ----
+let lines = [''], col = 0, dirty = true;
+m.out = (c) => {
+  dirty = true;
+  const y = lines.length - 1;
+  if (c === 13) col = 0;
+  else if (c === 10) { lines.push(' '.repeat(col)); if (lines.length > 500) lines.shift(); }
+  else if (c === 8) col = Math.max(0, col - 1);
+  else if (c === 12) { lines = ['']; col = 0; }
+  else if (c >= 32 && c < 127) {
+    const s = lines[y].padEnd(col);
+    lines[y] = s.slice(0, col) + String.fromCharCode(c) + s.slice(col + 1); col++;
+  }
+};
+function drawTerm() {
+  const t = $('term'), last = lines[lines.length - 1].padEnd(col + 1);
+  t.textContent = lines.slice(0, -1).join('\n') + (lines.length > 1 ? '\n' : '') + last.slice(0, col);
+  const cur = document.createElement('span'); cur.id = 'cur'; cur.textContent = last[col];
+  t.append(cur, last.slice(col + 1));
+  t.scrollTop = t.scrollHeight;
+}
+const send = (s) => { for (const ch of s.replace(/\r?\n/g, '\r')) m.rx.push(ch.charCodeAt(0) & 127); };
+const kbd = $('kbd'), focusTerm = () => kbd.focus({ preventScroll: true });
+$('term').addEventListener('click', () => { if (!String(getSelection())) focusTerm(); });
+kbd.addEventListener('keydown', (e) => {
+  if (e.metaKey) return;
+  const map = { Enter: 13, Backspace: 8, Escape: 27, Tab: 9 };
+  if (e.key in map) { m.rx.push(map[e.key]); e.preventDefault(); }
+  else if (e.ctrlKey && /^[a-z]$/i.test(e.key)) { m.rx.push(e.key.toUpperCase().charCodeAt(0) - 64); e.preventDefault(); }
+});
+kbd.addEventListener('input', () => { send(kbd.value); kbd.value = ''; });
+kbd.addEventListener('paste', (e) => { e.preventDefault(); send(e.clipboardData.getData('text')); });
+
+// ---- Platine ----
+const ledEls = [], swEls = [];
+for (let bit = 7; bit >= 0; bit--) {
+  const l = document.createElement('div'); l.className = 'led'; l.innerHTML = '<i></i>' + bit; $('leds').append(l); ledEls[bit] = l.firstChild;
+  const s = document.createElement('div'); s.className = 'sw';
+  const b = document.createElement('button'); b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'Schalter ' + bit);
+  b.onclick = () => { m.switches ^= 1 << bit; b.setAttribute('aria-pressed', String(!!(m.switches & (1 << bit)))); };
+  s.append(b, String(bit)); $('sws').append(s); swEls[bit] = b;
+}
+let running = true;
+const setRun = (r) => { running = r; $('run').textContent = r ? 'Anhalten' : 'Weiterlaufen'; };
+$('reset').onclick = () => { m.rx.length = 0; m.leds = 0; cpu.reset(); setRun(true); };
+$('nmi').onclick = () => { cpu.nmiPending = true; setRun(true); };
+$('irq').onclick = () => { cpu.irqLine = true; };
+$('run').onclick = () => setRun(!running);
+$('step').onclick = () => { setRun(false); cpu.step(); };
+
+function drawState() {
+  for (let i = 0; i < 8; i++) ledEls[i].classList.toggle('on', !!(m.leds & (1 << i)));
+  const flags = 'HINZVC'.split('').map((f, i) => (cpu.cc & (32 >> i)) ? f : '·').join('');
+  const d = disasm((a) => m.peek(a), cpu.pc);
+  let t = `PC ${hex(cpu.pc,4)}  SP ${hex(cpu.sp,4)}  X ${hex(cpu.x,4)}\nA ${hex(cpu.a)}  B ${hex(cpu.b)}  CC ${flags}\nnächster Befehl: ${d.text}`;
+  if (cpu.illegal) t += `\nUngültiger Opcode $${hex(cpu.illegal.op)} bei $${hex(cpu.illegal.at,4)} – RESET oder NMI drücken.`;
+  else if (cpu.wai) t += '\nCPU wartet (WAI) auf IRQ oder NMI.';
+  $('regs').textContent = t;
+}
+
+let last = performance.now(), budget = 0;
+function frame(now) {
+  const dt = Math.min(50, now - last); last = now;
+  if (running) {
+    budget += dt * 1000 * +$('speed').value;
+    while (budget > 0) {
+      if (cpu.illegal && cpu.nmiPending) cpu.illegal = null;
+      if (cpu.illegal) { budget = 0; break; }
+      budget -= cpu.step();
+    }
+  }
+  if (dirty) { drawTerm(); dirty = false; }
+  drawState();
+  requestAnimationFrame(frame);
+}
+
+// ---- Assembler ----
+const listingText = (r) => r.listing.map((l) =>
+  (l.bytes.length ? hex(l.addr, 4) : '    ') + '  ' + l.bytes.slice(0, 4).map((b) => hex(b)).join(' ').padEnd(12) + (l.bytes.length > 4 ? '+ ' : '  ') + l.text).join('\n');
+function load() {
+  const r = assemble($('src').value);
+  $('lst').textContent = listingText(r);
+  if (!r.errors.length && !r.chunks.length) r.errors.push({ line: 1, msg: 'Kein Code erzeugt' });
+  if (!r.errors.length && r.chunks.some((c) => c.org + c.data.length > 0x7E00)) r.errors.push({ line: 1, msg: 'Programm muss unter $7E00 im RAM liegen (ORG $0100)' });
+  if (r.errors.length) { $('msg').textContent = r.errors.map((e) => `Zeile ${e.line}: ${e.msg}`).join('\n'); return null; }
+  for (const c of r.chunks) c.data.forEach((b, i) => { m.ram[c.org + i] = b; });
+  const start = r.symbols.START !== undefined ? r.symbols.START : r.chunks[0].org;
+  const n = r.chunks.reduce((s, c) => s + c.data.length, 0);
+  $('msg').textContent = `${n} Bytes geladen. Start mit G ${hex(start, 4)}`;
+  return start;
+}
+$('asm').onclick = load;
+$('go').onclick = () => {
+  const start = load(); if (start === null) return;
+  $('reset').onclick(); send('G' + hex(start, 4) + '\r'); focusTerm();
+};
+EXAMPLES.forEach((e, i) => $('ex').add(new Option(e[0], i)));
+let draft = null; try { draft = localStorage.getItem('mini68-src'); } catch (e) {}
+$('src').value = draft || EXAMPLES[0][1];
+$('ex').onchange = () => { $('src').value = EXAMPLES[+$('ex').value][1]; };
+$('src').addEventListener('input', () => { try { localStorage.setItem('mini68-src', $('src').value); } catch (e) {} });
+$('mlst').textContent = listingText(m.mon);
+$('blst').textContent = listingText(m.bas);
+BEXAMPLES.forEach((e, i) => $('bex').add(new Option(e[0], i)));
+let bdraft = null; try { bdraft = localStorage.getItem('mini68-bas'); } catch (e) {}
+$('bsrc').value = bdraft || BEXAMPLES[0][1];
+const bsave = () => { try { localStorage.setItem('mini68-bas', $('bsrc').value); } catch (e) {} };
+$('bex').onchange = () => { $('bsrc').value = BEXAMPLES[+$('bex').value][1]; bsave(); };
+$('bsrc').addEventListener('input', bsave);
+$('bgo').onclick = () => {
+  $('reset').onclick();
+  send('B\rNEW\r' + $('bsrc').value.split('\n').filter((l) => l.trim()).join('\r') + '\rRUN\r');
+  focusTerm(); $('term').scrollIntoView({ block: 'nearest' });
+};
+requestAnimationFrame(frame);
+</script></body></html>

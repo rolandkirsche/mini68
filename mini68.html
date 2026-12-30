@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINI-68 Einplatinenrechner</title>
+<meta name="claude:search" content="MINI-68 ist die Browser-Emulation eines selbst entworfenen Einplatinenrechners mit Motorola-6800-CPU. Man bedient einen Maschinenmonitor im Terminal, schaltet Schalter, beobachtet LEDs und schreibt 6800-Assemblerprogramme. Grüne Platine, Retro-Computer, Trainer.">
+<style>
+:root{--bg:#ece8df;--fg:#1f2320;--panel:#fbf9f4;--line:#c9c3b5;--pcb:#1e5b3c;--silk:#e8efe4;--accent:#1e5b3c}
+@media(prefers-color-scheme:dark){:root{--bg:#161917;--fg:#e4e6e1;--panel:#202421;--line:#3a403b;--accent:#6fd39b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:16px}
+main{max-width:1200px;margin:auto;display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:16px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+pre,textarea,.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+button,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.board{background:var(--pcb);color:var(--silk);border-radius:12px;padding:16px;position:relative;box-shadow:0 3px 12px #0004}
+.board h1{margin:0;font:700 22px ui-monospace,Menlo,monospace;letter-spacing:3px}
+.board small{opacity:.75}
+.chips{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:16px 4px}
+.chip{background:#17181a;color:#c9ccc8;text-align:center;padding:9px 4px;border-radius:3px;font:600 13px ui-monospace,Menlo,monospace;
+ border-top:4px dotted #b9b9a8;border-bottom:4px dotted #b9b9a8}
+.chip span{display:block;font-weight:400;font-size:11px;opacity:.65}
+.row{display:flex;gap:7px;justify-content:space-between;margin:6px 2px}
+.led,.sw{flex:1;display:flex;flex-direction:column;align-items:center;font-size:11px;gap:4px}
+.led i{width:17px;height:17px;border-radius:50%;background:#4a1512;border:2px solid #0006}
+.led i.on{background:#ff4a36;box-shadow:0 0 12px 3px #ff4a36aa}
+.sw button{width:22px;height:36px;padding:2px;border-radius:4px;background:#b8362a;border:1px solid #0007;display:flex;flex-direction:column;justify-content:flex-end}
+.sw button::after{content:"";height:14px;background:#eee;border-radius:2px}
+.sw button[aria-pressed=true]{justify-content:flex-start}
+.keys{display:flex;gap:10px;margin-top:14px}
+.keys button{flex:1;background:#ddd8ca;color:#222;font-weight:700;border:0;box-shadow:0 3px 0 #0006}
+.keys button:active{transform:translateY(2px);box-shadow:0 1px 0 #0006}
+.right{display:flex;flex-direction:column;gap:10px;min-width:0}
+#term{margin:0;background:#07110a;color:#69f59a;border-radius:10px;padding:14px;height:440px;overflow:auto;font-size:13px;line-height:1.35;white-space:pre;cursor:text;border:3px solid #2a2d2b}
+#term:focus-within{border-color:#69f59a88}
+#cur{background:#69f59a;color:#07110a}
+#kbd{position:fixed;resize:none;opacity:0;left:0;bottom:0;width:1px;height:1px;font-size:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#regs{font-size:13px;white-space:pre-wrap}
+.wide{grid-column:1/-1}
+#src,#bsrc{width:100%;height:330px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:13px;tab-size:8;white-space:pre}
+#msg{white-space:pre-wrap;margin:8px 0 0}
+details pre{overflow:auto;max-height:340px;font-size:12px}
+table{border-collapse:collapse}td{padding:2px 14px 2px 0;vertical-align:top}
+h2{font-size:15px;margin:0 0 8px}
+</style></head><body>
+<main>
+<section>
+ <div class="board">
+  <h1>MINI-68</h1><small>Einplatinenrechner · Eigenentwurf</small>
+  <div class="chips">
+   <div class="chip">MC6800<span>CPU · 1 MHz</span></div>
+   <div class="chip">MC6850<span>ACIA $8000</span></div>
+   <div class="chip">62256<span>32K RAM $0000</span></div>
+   <div class="chip">27128<span>16K ROM $C000</span></div>
+  </div>
+  <div>LEDs $8010</div><div class="row" id="leds"></div>
+  <div style="margin-top:10px">Schalter $8011</div><div class="row" id="sws"></div>
+  <div class="keys"><button id="reset">RESET</button><button id="nmi">NMI (Stop)</button><button id="irq">IRQ</button></div>
+ </div>
+ <div class="panel" style="margin-top:12px">
+  <div class="bar" style="margin-bottom:8px">
+   <button id="run">Anhalten</button><button id="step">Einzelschritt</button>
+   <select id="speed" aria-label="Takt"><option value="0.00001">10 Hz</option><option value="0.001">1 kHz</option><option value="1" selected>1 MHz (original)</option><option value="10">10 MHz</option></select>
+  </div>
+  <div class="mono" id="regs"></div>
+ </div>
+</section>
+<section class="right">
+ <pre id="term" tabindex="-1" aria-label="Terminal"></pre>
+ <textarea id="kbd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Terminaleingabe"></textarea>
+ <div class="bar"><span>Ins Terminal klicken und tippen. Einfügen (Cmd+V) geht auch, z.&nbsp;B. für S-Records.</span></div>
+ <div class="panel"><table class="mono">
+  <tr><td>D 0100</td><td>Speicher anzeigen</td></tr><tr><td>M 0100</td><td>ändern (Enter = weiter, . = Ende)</td></tr>
+  <tr><td>G 0100</td><td>starten (G ohne Adresse = weiter)</td></tr><tr><td>R</td><td>Register</td></tr>
+  <tr><td>F 0200 02FF 00</td><td>füllen</td></tr><tr><td>L</td><td>S-Records laden</td></tr><tr><td>B</td><td>MINI-BASIC starten</td></tr></table></div>
+</section>
+<section class="panel wide">
+ <h2>MINI-BASIC</h2>
+ <div class="bar" style="margin-bottom:8px">
+  <select id="bex" aria-label="BASIC-Beispiel"></select>
+  <button id="bgo">Eintippen und starten</button>
+ </div>
+ <textarea id="bsrc" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="BASIC-Programm" style="height:230px"></textarea>
+ <p>Befehle: PRINT INPUT IF&nbsp;THEN GOTO GOSUB RETURN FOR&nbsp;TO&nbsp;STEP NEXT POKE REM END STOP LET LIST RUN NEW BYE<br>
+ Funktionen: PEEK ABS RND CHR$ · Rechnen: + − * / % und Vergleiche · Ganzzahlen −32768 bis 32767 · Variablen A–Z<br>
+ ESC bricht ab, BYE führt zum Monitor, B bringt dich zurück (das Programm bleibt erhalten).</p>
+ <details><summary>Speicherbelegung und Listing des BASIC</summary><p>Zeropage, $0D00–$0FFF und Programm ab $1000 gehören dem BASIC.</p><pre id="blst"></pre></details>
+</section>
+<section class="panel wide">
+ <h2>Eigene Programme (6800-Assembler)</h2>
+ <div class="bar" style="margin-bottom:8px">
+  <select id="ex" aria-label="Beispiel"></select>
+  <button id="go">Assemblieren und starten</button><button id="asm">Nur laden</button>
+ </div>
+ <textarea id="src" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="Quelltext"></textarea>
+ <div class="mono" id="msg" role="status"></div>
+ <details><summary>Listing des Programms</summary><pre id="lst"></pre></details>
+ <details><summary>Listing des Monitors (MINIMON)</summary><pre id="mlst"></pre></details>
+</section>
+</main>
+<script>
+// ---- Motorola 6800 CPU ----------------------------------------------------
+const OPS = {};   // opcode -> [mnemonic, mode, cycles]
+(function () {
+  const d = (op, m, mode, cyc) => { OPS[op] = [m, mode, cyc]; };
+  const inh = {0x01:['NOP',2],0x06:['TAP',2],0x07:['TPA',2],0x08:['INX',4],0x09:['DEX',4],0x0A:['CLV',2],0x0B:['SEV',2],
+    0x0C:['CLC',2],0x0D:['SEC',2],0x0E:['CLI',2],0x0F:['SEI',2],0x10:['SBA',2],0x11:['CBA',2],0x16:['TAB',2],0x17:['TBA',2],
+    0x19:['DAA',2],0x1B:['ABA',2],0x30:['TSX',4],0x31:['INS',4],0x32:['PULA',4],0x33:['PULB',4],0x34:['DES',4],0x35:['TXS',4],
+    0x36:['PSHA',4],0x37:['PSHB',4],0x39:['RTS',5],0x3B:['RTI',10],0x3E:['WAI',9],0x3F:['SWI',12]};
+  for (const k in inh) d(+k, inh[k][0], 'inh', inh[k][1]);
+  ['BRA',null,'BHI','BLS','BCC','BCS','BNE','BEQ','BVC','BVS','BPL','BMI','BGE','BLT','BGT','BLE']
+    .forEach((m, i) => m && d(0x20 + i, m, 'rel', 4));
+  d(0x8D, 'BSR', 'rel', 8);
+  const un = {0:'NEG',3:'COM',4:'LSR',6:'ROR',7:'ASR',8:'ASL',9:'ROL',10:'DEC',12:'INC',13:'TST',15:'CLR'};
+  for (const n in un) {
+    d(0x40 + +n, un[n] + 'A', 'inh', 2); d(0x50 + +n, un[n] + 'B', 'inh', 2);
+    d(0x60 + +n, un[n], 'idx', 7); d(0x70 + +n, un[n], 'ext', 6);
+  }
+  d(0x6E, 'JMP', 'idx', 4); d(0x7E, 'JMP', 'ext', 3);
+  const bin = {0:'SUB',1:'CMP',2:'SBC',4:'AND',5:'BIT',6:'LDA',7:'STA',8:'EOR',9:'ADC',10:'ORA',11:'ADD'};
+  const modes = ['imm','dir','idx','ext'], cyc = [2,3,5,4];
+  modes.forEach((mode, i) => {
+    for (const n in bin) {
+      if (n === '7' && mode === 'imm') continue;
+      const c = n === '7' ? [0,4,6,5][i] : cyc[i];
+      d(0x80 + i * 16 + +n, bin[n] + 'A', mode, c);
+      d(0xC0 + i * 16 + +n, bin[n] + 'B', mode, c);
+    }
+    const w = [3,4,6,5][i];
+    d(0x8C + i * 16, 'CPX', mode, w);
+    d(0x8E + i * 16, 'LDS', mode, w);
+    d(0xCE + i * 16, 'LDX', mode, w);
+    if (mode !== 'imm') { d(0x8F + i * 16, 'STS', mode, w + 1); d(0xCF + i * 16, 'STX', mode, w + 1); }
+  });
+  d(0xAD, 'JSR', 'idx', 8); d(0xBD, 'JSR', 'ext', 9);
+})();
+
+const H = 32, I = 16, N = 8, Z = 4, V = 2, C = 1;
+
+class CPU {
+  constructor(read, write) {
+    this.read = read; this.write = write;
+    this.a = 0; this.b = 0; this.x = 0; this.sp = 0; this.pc = 0; this.cc = 0xD0;
+    this.wai = false; this.irqLine = false; this.nmiPending = false; this.illegal = null;
+  }
+  rd16(a) { return (this.read(a) << 8) | this.read((a + 1) & 0xFFFF); }
+  wr16(a, v) { this.write(a, v >> 8); this.write((a + 1) & 0xFFFF, v & 255); }
+  push(v) { this.write(this.sp, v); this.sp = (this.sp - 1) & 0xFFFF; }
+  pull() { this.sp = (this.sp + 1) & 0xFFFF; return this.read(this.sp); }
+  pushPC() { this.push(this.pc & 255); this.push(this.pc >> 8); }
+  pullPC() { const h = this.pull(); this.pc = (h << 8) | this.pull(); }
+  pushAll() { this.pushPC(); this.push(this.x & 255); this.push(this.x >> 8); this.push(this.a); this.push(this.b); this.push(this.cc); }
+  reset() { this.cc = 0xD0; this.wai = false; this.nmiPending = false; this.irqLine = false; this.illegal = null; this.pc = this.rd16(0xFFFE); }
+  interrupt(vec) {
+    if (!this.wai) this.pushAll();
+    this.wai = false; this.cc |= I; this.pc = this.rd16(vec);
+  }
+  fetch() { const v = this.read(this.pc); this.pc = (this.pc + 1) & 0xFFFF; return v; }
+  fetch16() { const h = this.fetch(); return (h << 8) | this.fetch(); }
+  flag(f, on) { if (on) this.cc |= f; else this.cc &= ~f; }
+  nz(r) { this.flag(N, r & 0x80); this.flag(Z, (r & 255) === 0); }
+  add(a, b, c) {
+    const r = a + b + c;
+    this.flag(H, ((a & 15) + (b & 15) + c) > 15);
+    this.flag(V, (~(a ^ b) & (a ^ r)) & 0x80);
+    this.flag(C, r > 255); this.nz(r); return r & 255;
+  }
+  sub(a, b, c) {
+    const r = a - b - c;
+    this.flag(V, ((a ^ b) & (a ^ r)) & 0x80);
+    this.flag(C, r < 0); this.nz(r); return r & 255;
+  }
+  logic(r) { this.flag(V, 0); this.nz(r); return r & 255; }
+  unary(op, m) {
+    const c = this.cc & C; let r, co;
+    switch (op) {
+      case 'NEG': r = (-m) & 255; this.nz(r); this.flag(V, r === 0x80); this.flag(C, r !== 0); return r;
+      case 'COM': r = (~m) & 255; this.logic(r); this.flag(C, 1); return r;
+      case 'LSR': co = m & 1; r = m >> 1; break;
+      case 'ROR': co = m & 1; r = (m >> 1) | (c << 7); break;
+      case 'ASR': co = m & 1; r = (m >> 1) | (m & 0x80); break;
+      case 'ASL': co = m >> 7; r = (m << 1) & 255; break;
+      case 'ROL': co = m >> 7; r = ((m << 1) | c) & 255; break;
+      case 'DEC': r = (m - 1) & 255; this.nz(r); this.flag(V, m === 0x80); return r;
+      case 'INC': r = (m + 1) & 255; this.nz(r); this.flag(V, m === 0x7F); return r;
+      case 'TST': this.logic(m); this.flag(C, 0); return m;
+      case 'CLR': this.logic(0); this.flag(C, 0); return 0;
+    }
+    this.nz(r); this.flag(C, co); this.flag(V, ((r >> 7) ^ co) & 1);
+    return r;
+  }
+  daa() {
+    const a = this.a; let add = 0, c = this.cc & C;
+    const lo = a & 15, hi = a >> 4;
+    if ((this.cc & H) || lo > 9) add |= 0x06;
+    if (c || hi > 9 || (hi > 8 && lo > 9)) { add |= 0x60; c = 1; }
+    this.a = (a + add) & 255; this.nz(this.a); this.flag(C, c);
+  }
+  step() {
+    if (this.nmiPending) { this.nmiPending = false; this.interrupt(0xFFFC); return 12; }
+    if (this.irqLine && !(this.cc & I)) { this.irqLine = false; this.interrupt(0xFFF8); return 12; }
+    if (this.wai) return 1;
+    const at = this.pc, op = this.fetch(), info = OPS[op];
+    if (!info) { this.illegal = { op, at }; this.pc = at; return 2; }
+    const [mn, mode, cyc] = info;
+    const wide = mn === 'CPX' || mn === 'LDS' || mn === 'LDX';
+    let ea = 0;
+    if (mode === 'imm') { ea = this.pc; this.pc = (this.pc + (wide ? 2 : 1)) & 0xFFFF; }
+    else if (mode === 'dir') ea = this.fetch();
+    else if (mode === 'idx') ea = (this.x + this.fetch()) & 0xFFFF;
+    else if (mode === 'ext') ea = this.fetch16();
+    else if (mode === 'rel') { const o = this.fetch(); ea = (this.pc + (o < 128 ? o : o - 256)) & 0xFFFF; }
+    const f = this.cc, n = !!(f & N), z = !!(f & Z), v = !!(f & V), c = !!(f & C);
+    const br = (t) => { if (t) this.pc = ea; };
+    switch (mn) {
+      case 'NOP': break;
+      case 'TAP': this.cc = this.a | 0xC0; break;
+      case 'TPA': this.a = this.cc; break;
+      case 'INX': this.x = (this.x + 1) & 0xFFFF; this.flag(Z, this.x === 0); break;
+      case 'DEX': this.x = (this.x - 1) & 0xFFFF; this.flag(Z, this.x === 0); break;
+      case 'CLV': this.flag(V, 0); break; case 'SEV': this.flag(V, 1); break;
+      case 'CLC': this.flag(C, 0); break; case 'SEC': this.flag(C, 1); break;
+      case 'CLI': this.flag(I, 0); break; case 'SEI': this.flag(I, 1); break;
+      case 'SBA': this.a = this.sub(this.a, this.b, 0); break;
+      case 'CBA': this.sub(this.a, this.b, 0); break;
+      case 'ABA': this.a = this.add(this.a, this.b, 0); break;
+      case 'TAB': this.b = this.logic(this.a); break;
+      case 'TBA': this.a = this.logic(this.b); break;
+      case 'DAA': this.daa(); break;
+      case 'TSX': this.x = (this.sp + 1) & 0xFFFF; break;
+      case 'TXS': this.sp = (this.x - 1) & 0xFFFF; break;
+      case 'INS': this.sp = (this.sp + 1) & 0xFFFF; break;
+      case 'DES': this.sp = (this.sp - 1) & 0xFFFF; break;
+      case 'PULA': this.a = this.pull(); break; case 'PULB': this.b = this.pull(); break;
+      case 'PSHA': this.push(this.a); break; case 'PSHB': this.push(this.b); break;
+      case 'RTS': this.pullPC(); break;
+      case 'RTI': {
+        this.cc = this.pull() | 0xC0; this.b = this.pull(); this.a = this.pull();
+        const h = this.pull(); this.x = (h << 8) | this.pull(); this.pullPC(); break;
+      }
+      case 'WAI': this.pushAll(); this.wai = true; break;
+      case 'SWI': this.pushAll(); this.cc |= I; this.pc = this.rd16(0xFFFA); break;
+      case 'BRA': br(true); break;
+      case 'BHI': br(!(c || z)); break; case 'BLS': br(c || z); break;
+      case 'BCC': br(!c); break; case 'BCS': br(c); break;
+      case 'BNE': br(!z); break; case 'BEQ': br(z); break;
+      case 'BVC': br(!v); break; case 'BVS': br(v); break;
+      case 'BPL': br(!n); break; case 'BMI': br(n); break;
+      case 'BGE': br(n === v); break; case 'BLT': br(n !== v); break;
+      case 'BGT': br(!z && n === v); break; case 'BLE': br(z || n !== v); break;
+      case 'BSR': case 'JSR': this.pushPC(); this.pc = ea; break;
+      case 'JMP': this.pc = ea; break;
+      case 'CPX': {
+        const m = this.rd16(ea), h = this.x >> 8, mh = m >> 8, r = h - mh;
+        this.flag(N, r & 0x80); this.flag(V, ((h ^ mh) & (h ^ r)) & 0x80); this.flag(Z, this.x === m); break;
+      }
+      case 'LDX': this.x = this.rd16(ea); this.ld16(this.x); break;
+      case 'LDS': this.sp = this.rd16(ea); this.ld16(this.sp); break;
+      case 'STX': this.wr16(ea, this.x); this.ld16(this.x); break;
+      case 'STS': this.wr16(ea, this.sp); this.ld16(this.sp); break;
+      default: {
+        const base = mn.slice(0, 3), acc = mn[3] === 'A' ? 'a' : mn[3] === 'B' ? 'b' : null;
+        const bin = op >= 0x80;
+        if (bin) {
+          if (base === 'STA') { this.write(ea, this[acc]); this.logic(this[acc]); break; }
+          const m = this.read(ea), r = this[acc];
+          switch (base) {
+            case 'SUB': this[acc] = this.sub(r, m, 0); break;
+            case 'CMP': this.sub(r, m, 0); break;
+            case 'SBC': this[acc] = this.sub(r, m, this.cc & C); break;
+            case 'AND': this[acc] = this.logic(r & m); break;
+            case 'BIT': this.logic(r & m); break;
+            case 'LDA': this[acc] = this.logic(m); break;
+            case 'EOR': this[acc] = this.logic(r ^ m); break;
+            case 'ADC': this[acc] = this.add(r, m, this.cc & C); break;
+            case 'ORA': this[acc] = this.logic(r | m); break;
+            case 'ADD': this[acc] = this.add(r, m, 0); break;
+          }
+        } else if (acc) this[acc] = this.unary(base, this[acc]);
+        else {
+          const r = this.unary(mn, mn === 'CLR' ? 0 : this.read(ea));
+          if (mn !== 'TST') this.write(ea, r);
+        }
+      }
+    }
+    return cyc;
+  }
+  ld16(v) { this.flag(N, v & 0x8000); this.flag(Z, v === 0); this.flag(V, 0); }
+}
+
+const hex = (v, n = 2) => v.toString(16).toUpperCase().padStart(n, '0');
+
+function disasm(read, at) {
+  const op = read(at), info = OPS[op];
+  if (!info) return { text: 'FCB $' + hex(op), len: 1 };
+  const [mn, mode] = info, b1 = read((at + 1) & 0xFFFF), w = (b1 << 8) | read((at + 2) & 0xFFFF);
+  const wide = mn === 'CPX' || mn === 'LDS' || mn === 'LDX';
+  if (mode === 'inh') return { text: mn, len: 1 };
+  if (mode === 'imm') return wide ? { text: mn + ' #$' + hex(w, 4), len: 3 } : { text: mn + ' #$' + hex(b1), len: 2 };
+  if (mode === 'dir') return { text: mn + ' $' + hex(b1), len: 2 };
+  if (mode === 'idx') return { text: mn + ' $' + hex(b1) + ',X', len: 2 };
+  if (mode === 'ext') return { text: mn + ' $' + hex(w, 4), len: 3 };
+  return { text: mn + ' $' + hex((at + 2 + (b1 < 128 ? b1 : b1 - 256)) & 0xFFFF, 4), len: 2 };
+}
+
+// ---- Zwei-Pass-Assembler -------------------------------------------------
+function assemble(src) {
+  const table = {};
+  for (const op in OPS) { const [m, mode] = OPS[op]; (table[m] = table[m] || {})[mode] = +op; }
+  const sym = {}, errors = [], chunks = [], listing = [], modeAt = [];
+  const lines = src.split('\n');
+  const stripComment = (s) => {
+    let q = null;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (q) { if (ch === q) q = null; }
+      else if (ch === '"') q = '"';
+      else if (ch === "'") i++;          // Zeichenkonstante 'x
+      else if (ch === ';') return s.slice(0, i);
+    }
+    return s;
+  };
+  const splitList = (s) => s.match(/('.'?|"[^"]*"|[^,])+/g) || [];
+  let pc = 0, pass = 1, unknown = false;
+  function value(expr) {
+    let s = expr.trim(), part = null;
+    if (s[0] === '<' || s[0] === '>') { part = s[0]; s = s.slice(1); }
+    const re = /\s*([+-])?\s*(\$[0-9A-Fa-f]+|%[01]+|'.'?|\d+|[A-Za-z_.][\w.]*|\*)\s*/y;
+    let total = 0, pos = 0, first = true;
+    while (pos < s.length) {
+      re.lastIndex = pos; const m = re.exec(s);
+      if (!m || (!first && !m[1])) throw new Error('Ausdruck nicht lesbar: ' + expr);
+      const t = m[2]; let v;
+      if (t[0] === '$') v = parseInt(t.slice(1), 16);
+      else if (t[0] === '%') v = parseInt(t.slice(1), 2);
+      else if (t[0] === "'") v = t.charCodeAt(1);
+      else if (/^\d/.test(t)) v = parseInt(t, 10);
+      else if (t === '*') v = pc;
+      else if (Object.prototype.hasOwnProperty.call(sym, t.toUpperCase())) v = sym[t.toUpperCase()];
+      else { if (pass === 2) throw new Error('Unbekanntes Symbol: ' + t); v = 0; unknown = true; }
+      total += m[1] === '-' ? -v : v; pos = re.lastIndex; first = false;
+    }
+    if (first) throw new Error('Operand fehlt');
+    if (part === '<') total &= 255; if (part === '>') total = (total >> 8) & 255;
+    return total;
+  }
+  for (pass = 1; pass <= 2; pass++) {
+    pc = 0; let cur = null;
+    for (let ln = 0; ln < lines.length; ln++) {
+      const raw = lines[ln].replace(/\r$/, '');
+      const bytes = []; let start = pc;
+      try {
+        let s = raw[0] === '*' ? '' : stripComment(raw);
+        let label = null;
+        let m = /^([A-Za-z_.][\w.]*):?/.exec(s) || /^\s+([A-Za-z_.][\w.]*):/.exec(s);
+        if (m) { label = m[1].toUpperCase(); s = s.slice(m[0].length); }
+        s = s.trim();
+        m = /^(\S+)\s*(.*)$/.exec(s);
+        let mn = m ? m[1].toUpperCase() : '', arg = m ? m[2].trim() : '';
+        const acc = /^([AB])(\s+|$)(.*)$/i.exec(arg);   // "LDA A #1"
+        if (acc && !table[mn] && table[mn + acc[1].toUpperCase()]) { mn += acc[1].toUpperCase(); arg = acc[3].trim(); }
+        const alias = { LDAA:'LDAA', ORAA:'ORAA', LDAB:'LDAB', ORAB:'ORAB', BHS:'BCC', BLO:'BCS', LSLA:'ASLA', LSLB:'ASLB', LSL:'ASL' };
+        mn = alias[mn] || mn;
+        if (label && mn !== 'EQU') {
+          if (pass === 1 && label in sym) throw new Error('Marke doppelt: ' + label);
+          sym[label] = pc;
+        }
+        if (!mn) { /* leer */ }
+        else if (mn === 'EQU') { unknown = false; const v = value(arg); if (!unknown) sym[label] = v; }
+        else if (mn === 'ORG') { pc = value(arg) & 0xFFFF; start = pc; cur = null; if (label) sym[label] = pc; }
+        else if (mn === 'END') break;
+        else if (mn === 'RMB') { pc += value(arg); cur = null; }
+        else if (mn === 'FCB') for (const e of splitList(arg)) bytes.push(value(e) & 255);
+        else if (mn === 'FDB') for (const e of splitList(arg)) { const v = value(e); bytes.push((v >> 8) & 255, v & 255); }
+        else if (mn === 'FCC') {
+          const q = /^(["\/])(.*)\1$/.exec(arg); if (!q) throw new Error('FCC braucht "Text"');
+          for (const ch of q[2]) bytes.push(ch.charCodeAt(0) & 255);
+        }
+        else {
+          const t = table[mn]; if (!t) throw new Error('Unbekannter Befehl: ' + mn);
+          if (t.inh !== undefined) { if (arg) throw new Error(mn + ' hat keinen Operanden'); bytes.push(t.inh); }
+          else if (t.rel !== undefined) {
+            const target = value(arg), off = target - (pc + 2);
+            if (pass === 2 && (off < -128 || off > 127)) throw new Error('Sprung zu weit (' + off + ')');
+            bytes.push(t.rel, off & 255);
+          } else if (arg[0] === '#') {
+            if (t.imm === undefined) throw new Error(mn + ' kennt kein #');
+            const v = value(arg.slice(1));
+            if (mn === 'CPX' || mn === 'LDS' || mn === 'LDX') bytes.push(t.imm, (v >> 8) & 255, v & 255);
+            else bytes.push(t.imm, v & 255);
+          } else if (/(^|,)\s*X$/i.test(arg)) {
+            if (t.idx === undefined) throw new Error(mn + ' kennt keine Indizierung');
+            const e = arg.replace(/,?\s*X$/i, '').trim(), v = e ? value(e) : 0;
+            if (v < 0 || v > 255) throw new Error('Offset muss 0..255 sein');
+            bytes.push(t.idx, v);
+          } else {
+            unknown = false; const v = value(arg);
+            if (pass === 1) modeAt[ln] = (t.dir !== undefined && !unknown && v >= 0 && v < 256) ? 'dir' : 'ext';
+            if (modeAt[ln] === 'dir') bytes.push(t.dir, v & 255);
+            else { if (t.ext === undefined) throw new Error(mn + ': Adressart fehlt'); bytes.push(t.ext, (v >> 8) & 255, v & 255); }
+          }
+        }
+        if (bytes.length) {
+          if (pass === 2) {
+            if (!cur) { cur = { org: pc, data: [] }; chunks.push(cur); }
+            cur.data.push(...bytes);
+          }
+          pc += bytes.length;
+        }
+      } catch (e) {
+        if (pass === 2) errors.push({ line: ln + 1, msg: e.message });
+      }
+      if (pass === 2) listing.push({ addr: start, bytes, text: raw });
+    }
+  }
+  return { chunks, symbols: sym, errors, listing };
+}
+class Machine {
+  constructor(monitorSrc, basicSrc) {
+    this.ram = new Uint8Array(0x8000);
+    this.rom = new Uint8Array(0x4000).fill(0xFF);
+    this.rx = []; this.leds = 0; this.switches = 0; this.out = () => {};
+    this.mon = assemble(monitorSrc);
+    this.bas = assemble(basicSrc);
+    for (const c of [...this.mon.chunks, ...this.bas.chunks]) c.data.forEach((b, i) => { this.rom[c.org + i - 0xC000] = b; });
+    this.cpu = new CPU((a) => this.read(a), (a, v) => this.write(a, v));
+    this.cpu.reset();
+  }
+  peek(a) {   // ohne Nebenwirkungen (Anzeige, Disassembler)
+    if (a < 0x8000) return this.ram[a];
+    if (a >= 0xC000) return this.rom[a - 0xC000];
+    if (a === 0x8010) return this.leds;
+    if (a === 0x8011) return this.switches;
+    return 0xFF;
+  }
+  read(a) {
+    if (a === 0x8000) return 0x02 | (this.rx.length ? 1 : 0);
+    if (a === 0x8001) return this.rx.length ? this.rx.shift() : 0;
+    return this.peek(a);
+  }
+  write(a, v) {
+    if (a < 0x8000) this.ram[a] = v;
+    else if (a === 0x8001) this.out(v);
+    else if (a === 0x8010) this.leds = v;
+  }
+}
+
+const MONITOR = "; =============================================================\n;  MINIMON 1.0 - Monitor fuer den MINI-68 (MC6800)\n; =============================================================\nACIAS   EQU $8000       ; ACIA Status/Steuerung\nACIAD   EQU $8001       ; ACIA Daten\nLEDS    EQU $8010       ; 8 Leuchtdioden\n\n; ---- Monitor-Variablen (oberste Seite im RAM) ----\nUSP     EQU $7F80       ; gesicherter Benutzer-Stack\nIRQVEC  EQU $7F82       ; Sprungziel fuer IRQ\nNUM     EQU $7F84       ; eingelesene Zahl\nCNT     EQU $7F86       ; Anzahl Ziffern\nADDR    EQU $7F87       ; aktuelle Adresse\nTEMP    EQU $7F89\nLCNT    EQU $7F8A\nENDCH   EQU $7F8B       ; Zeichen, das die Eingabe beendet\nXSAVE   EQU $7F8C\nCKSUM   EQU $7F8E\nMONSTK  EQU $7F7F       ; Stack des Monitors\nUSRTOP  EQU $7EFF       ; Stack fuer Programme\n\n        ORG $E000\n; ---- Sprungtabelle fuer eigene Programme ----\n        JMP RESET       ; E000\n        JMP INCH        ; E003  Zeichen nach A lesen\n        JMP OUTCH       ; E006  Zeichen aus A ausgeben\n        JMP PSTR        ; E009  Text ab X bis $00\n        JMP OUTHEX      ; E00C  A als zwei Hexziffern\n        JMP CRLF        ; E00F\n        JMP WARM        ; E012  zurueck zum Monitor\n\nRESET   LDS #MONSTK\n        LDAA #$03       ; ACIA zuruecksetzen\n        STAA ACIAS\n        LDAA #$15       ; 8N1, Takt/16\n        STAA ACIAS\n        CLR LEDS\n        LDX #IRQRET\n        STX IRQVEC\n        CLR ADDR\n        CLR ADDR+1\n        LDX #$0100\n        STX NUM\n        JSR MKFRAME\n        LDX #BANNER\n        JSR PSTR\n\nWARM    LDS #MONSTK\nPROMPT  JSR CRLF\n        LDAA #'>'\n        JSR OUTCH\nPR1     JSR INCH\n        CMPA #$60\n        BLS PR2\n        SUBA #$20       ; Grossbuchstaben\nPR2     CMPA #13\n        BEQ PROMPT\n        CMPA #' '\n        BLS PR1\n        JSR OUTCH\n        PSHA\n        JSR SPACE\n        PULA\n        CMPA #'D'\n        BNE C1\n        JMP DUMP\nC1      CMPA #'M'\n        BNE C2\n        JMP MODIFY\nC2      CMPA #'G'\n        BNE C3\n        JMP GO\nC3      CMPA #'R'\n        BNE C4\n        JMP REGS\nC4      CMPA #'F'\n        BNE C5\n        JMP FILL\nC5      CMPA #'L'\n        BNE C6\n        JMP LOAD\nC6      CMPA #'B'\n        BNE C7\n        JMP $C000       ; MINI-BASIC\nC7      CMPA #'H'\n        BEQ HELP\n        CMPA #'?'\n        BEQ HELP\n        LDX #WHAT\n        JSR PSTR\n        JMP PROMPT\nHELP    LDX #HLPTXT\n        JSR PSTR\n        JMP PROMPT\n\n; ---- D [adr] : 64 Bytes anzeigen ----\nDUMP    JSR GETHEX\n        TST CNT\n        BEQ DU0\n        LDX NUM\n        STX ADDR\nDU0     LDAA #4\n        STAA LCNT\nDULINE  JSR CRLF\n        JSR PADDR\n        LDAB #16\n        LDX ADDR\nDUBYTE  LDAA 0,X\n        JSR OUTHEX\n        JSR SPACE\n        INX\n        DECB\n        BNE DUBYTE\n        LDAB #16\n        LDX ADDR\nDUCHR   LDAA 0,X\n        CMPA #$20\n        BCS DUDOT\n        CMPA #$7E\n        BLS DUOK\nDUDOT   LDAA #'.'\nDUOK    JSR OUTCH\n        INX\n        DECB\n        BNE DUCHR\n        STX ADDR\n        DEC LCNT\n        BNE DULINE\n        JMP PROMPT\n\n; ---- M adr : Speicher ansehen und aendern ----\nMODIFY  JSR GETHEX\n        TST CNT\n        BEQ MOEND\n        LDX NUM\n        STX ADDR\nMOLOOP  JSR CRLF\n        JSR PADDR\n        LDX ADDR\n        LDAA 0,X\n        JSR OUTHEX\n        JSR SPACE\n        JSR GETHEX\n        TST CNT\n        BEQ MOSKIP\n        LDAA NUM+1\n        LDX ADDR\n        STAA 0,X\nMOSKIP  LDAA ENDCH\n        CMPA #'.'\n        BEQ MOEND\n        LDX ADDR\n        INX\n        STX ADDR\n        BRA MOLOOP\nMOEND   JMP PROMPT\n\n; ---- F von bis wert : Speicher fuellen ----\nFILL    JSR GETHEX\n        LDX NUM\n        STX ADDR\n        JSR GETHEX\n        LDX NUM\n        STX XSAVE\n        JSR GETHEX\n        LDAA NUM+1\n        LDX ADDR\nFI1     STAA 0,X\n        CPX XSAVE\n        BEQ FI2\n        INX\n        BRA FI1\nFI2     JMP PROMPT\n\n; ---- G [adr] : Programm starten ----\nGO      JSR GETHEX\n        TST CNT\n        BEQ GOCONT\n        JSR MKFRAME     ; neuer Start mit frischem Stack\nGOCONT  LDS USP\n        RTI\n\n; Registerrahmen fuer RTI bauen, PC = NUM.\n; Ein RTS des Programms fuehrt zurueck zu WARM.\nMKFRAME LDX #WARM\n        STX USRTOP-1\n        LDX NUM\n        STX USRTOP-3    ; PC\n        CLR USRTOP-5    ; X\n        CLR USRTOP-4\n        CLR USRTOP-6    ; A\n        CLR USRTOP-7    ; B\n        LDAA #$C0\n        STAA USRTOP-8   ; CC\n        LDX #USRTOP-9\n        STX USP\n        RTS\n\n; ---- SWI und NMI: Register sichern und zeigen ----\nBREAK   STS USP\n        LDS #MONSTK\n        LDX #BRKTXT\n        JSR PSTR\n        BRA SHOW\nREGS    JSR CRLF\nSHOW    LDX #T_PC\n        JSR PSTR\n        LDX USP\n        LDAA 6,X\n        JSR OUTHEX\n        LDX USP\n        LDAA 7,X\n        JSR OUTHEX\n        LDX #T_A\n        JSR PSTR\n        LDX USP\n        LDAA 3,X\n        JSR OUTHEX\n        LDX #T_B\n        JSR PSTR\n        LDX USP\n        LDAA 2,X\n        JSR OUTHEX\n        LDX #T_X\n        JSR PSTR\n        LDX USP\n        LDAA 4,X\n        JSR OUTHEX\n        LDX USP\n        LDAA 5,X\n        JSR OUTHEX\n        LDX #T_CC\n        JSR PSTR\n        LDX USP\n        LDAA 1,X\n        JSR OUTHEX\n        LDX #T_SP\n        JSR PSTR\n        LDAA USP        ; SP vor der Unterbrechung = USP+7\n        LDAB USP+1\n        ADDB #7\n        ADCA #0\n        JSR OUTHEX\n        TBA\n        JSR OUTHEX\n        JMP PROMPT\n\n; ---- L : S-Records laden ----\nLOAD    LDX #LDTXT\n        JSR PSTR\nLD1     JSR INCH\n        CMPA #27        ; ESC bricht ab\n        BEQ LDEND\n        CMPA #'S'\n        BNE LD1\n        JSR INCH\n        CMPA #'9'\n        BEQ LD9\n        CMPA #'1'\n        BNE LD1\n        CLR CKSUM\n        JSR BYTE\n        SUBA #3\n        STAA LCNT       ; Anzahl Datenbytes\n        JSR BYTE\n        STAA ADDR\n        JSR BYTE\n        STAA ADDR+1\nLD2     TST LCNT\n        BEQ LD3\n        JSR BYTE\n        LDX ADDR\n        STAA 0,X\n        INX\n        STX ADDR\n        DEC LCNT\n        BRA LD2\nLD3     JSR BYTE        ; Pruefsumme\n        LDAA CKSUM\n        CMPA #$FF\n        BEQ LD1\n        LDX #BADSUM\n        JSR PSTR\n        JMP PROMPT\nLD9     JSR INCH        ; Rest der S9-Zeile verwerfen\n        CMPA #13\n        BNE LD9\nLDEND   LDX #OKTXT\n        JSR PSTR\n        JMP PROMPT\n\n; zwei Hexzeichen -> A, Pruefsumme mitfuehren\nBYTE    JSR INCH\n        BSR NIBBLE\n        ASLA\n        ASLA\n        ASLA\n        ASLA\n        STAA TEMP\n        JSR INCH\n        BSR NIBBLE\n        ORAA TEMP\n        TAB\n        ADDB CKSUM\n        STAB CKSUM\n        RTS\nNIBBLE  SUBA #'0'\n        CMPA #9\n        BLS NIB1\n        SUBA #7\nNIB1    ANDA #$0F\n        RTS\n\n; ---- Hexzahl lesen: Ergebnis NUM, CNT, ENDCH ----\nGETHEX  CLR NUM\n        CLR NUM+1\n        CLR CNT\nGH1     JSR INCH\n        STAA ENDCH\n        CMPA #13\n        BEQ GHEND\n        CMPA #'.'\n        BEQ GHEND\n        CMPA #' '\n        BNE GH2\n        TST CNT\n        BEQ GH1\n        BRA GHSP\nGH2     CMPA #8\n        BEQ GHBS\n        CMPA #127\n        BEQ GHBS\n        TAB             ; Zeichen fuer das Echo merken\n        CMPA #$60\n        BLS GH3\n        SUBA #$20\nGH3     SUBA #'0'\n        BCS GH1\n        CMPA #9\n        BLS GH4\n        SUBA #7\n        CMPA #10\n        BCS GH1\n        CMPA #15\n        BHI GH1\nGH4     PSHA\n        TBA\n        JSR OUTCH\n        LDAB #4\nGH5     ASL NUM+1\n        ROL NUM\n        DECB\n        BNE GH5\n        PULA\n        ORAA NUM+1\n        STAA NUM+1\n        INC CNT\n        BRA GH1\nGHBS    TST CNT\n        BEQ GH1\n        DEC CNT\n        LDAB #4\nGHB1    LSR NUM\n        ROR NUM+1\n        DECB\n        BNE GHB1\n        LDAA #8\n        JSR OUTCH\n        JSR SPACE\n        LDAA #8\n        JSR OUTCH\n        BRA GH1\nGHSP    JSR SPACE\nGHEND   RTS\n\n; ---- Ein-/Ausgabe (A, B, X bleiben erhalten) ----\nINCH    LDAA ACIAS\n        ASRA            ; Bit 0 = Zeichen da\n        BCC INCH\n        LDAA ACIAD\n        ANDA #$7F\n        RTS\n\nOUTCH   PSHB\nOU1     LDAB ACIAS\n        BITB #$02       ; Sender frei?\n        BEQ OU1\n        STAA ACIAD\n        PULB\n        RTS\n\nPSTR    LDAA 0,X\n        BEQ PS1\n        BSR OUTCH\n        INX\n        BRA PSTR\nPS1     RTS\n\nOUTHEX  PSHA\n        PSHA\n        LSRA\n        LSRA\n        LSRA\n        LSRA\n        BSR OUTNIB\n        PULA\n        ANDA #$0F\n        BSR OUTNIB\n        PULA\n        RTS\nOUTNIB  ADDA #'0'\n        CMPA #'9'\n        BLS OUTCH\n        ADDA #7\n        BRA OUTCH\n\nSPACE   PSHA\n        LDAA #' '\n        BSR OUTCH\n        PULA\n        RTS\n\nCRLF    PSHA\n        LDAA #13\n        BSR OUTCH\n        LDAA #10\n        BSR OUTCH\n        PULA\n        RTS\n\nPADDR   LDAA ADDR\n        BSR OUTHEX\n        LDAA ADDR+1\n        BSR OUTHEX\n        LDAA #':'\n        JSR OUTCH\n        BRA SPACE\n\n; ---- Unterbrechungen ----\nIRQ     LDX IRQVEC\n        JMP 0,X\nIRQRET  RTI\n\n; ---- Texte ----\nBANNER  FCB 13,10\n        FCC \"MINI-68  -  MC6800, 32K RAM\"\n        FCB 13,10\n        FCC \"MINIMON 1.0   (H = Hilfe, B = BASIC)\"\n        FCB 13,10,0\nHLPTXT  FCB 13,10\n        FCC \"D adr          Speicher anzeigen\"\n        FCB 13,10\n        FCC \"M adr          aendern (. = Ende)\"\n        FCB 13,10\n        FCC \"F von bis wert fuellen\"\n        FCB 13,10\n        FCC \"G [adr]        starten / weiter\"\n        FCB 13,10\n        FCC \"R              Register\"\n        FCB 13,10\n        FCC \"L              S-Records laden\"\n        FCB 13,10\n        FCC \"B              BASIC\"\n        FCB 0\nWHAT    FCC \"?\"\n        FCB 0\nBRKTXT  FCB 13,10\n        FCC \"* STOP *\"\n        FCB 13,10,0\nT_PC    FCC \"PC=\"\n        FCB 0\nT_A     FCC \" A=\"\n        FCB 0\nT_B     FCC \" B=\"\n        FCB 0\nT_X     FCC \" X=\"\n        FCB 0\nT_CC    FCC \" CC=\"\n        FCB 0\nT_SP    FCC \" SP=\"\n        FCB 0\nLDTXT   FCC \"S-Records senden (ESC = Abbruch) \"\n        FCB 0\nBADSUM  FCB 13,10\n        FCC \"Pruefsummenfehler\"\n        FCB 0\nOKTXT   FCC \"OK\"\n        FCB 0\n\n; ---- Vektoren ----\n        ORG $FFF8\n        FDB IRQ         ; IRQ\n        FDB BREAK       ; SWI\n        FDB BREAK       ; NMI\n        FDB RESET       ; RESET\n";
+const EXAMPLES = [["Hallo Welt", "; Hallo Welt ueber das Terminal\nPSTR    EQU $E009       ; Monitor: Text ausgeben\n\n        ORG $0100\nSTART   LDX #TEXT\n        JSR PSTR\n        SWI             ; zurueck zum Monitor\n\nTEXT    FCB 13,10\n        FCC \"Hallo vom MINI-68!\"\n        FCB 0\n"], ["Lauflicht", "; Lauflicht auf den LEDs - Ende mit NMI (Stop)\nLEDS    EQU $8010\n\n        ORG $0100\nSTART   LDAA #1\nLOOP    STAA LEDS\n        LDX #$2000      ; Wartezeit\nWAIT    DEX\n        BNE WAIT\n        ASLA\n        BNE LOOP\n        BRA START\n"], ["Schalter auf LEDs", "; Schalter auf die LEDs kopieren\nLEDS    EQU $8010\nSWITCH  EQU $8011\n\n        ORG $0100\nSTART   LDAA SWITCH\n        STAA LEDS\n        BRA START\n"], ["Primzahlen", "; Primzahlen bis 251\nOUTCH   EQU $E006\nCRLF    EQU $E00F\n\n        ORG $0100\nSTART   JSR CRLF\n        LDAA #2\n        STAA N\nNEXT    LDAB #2         ; Teiler\nTEST    CMPB N\n        BEQ PRIME       ; kein Teiler gefunden\n        LDAA N\nMOD     SBA             ; A = A - B, wiederholt\n        BHI MOD\n        BEQ NOPE        ; Rest 0: teilbar\n        INCB\n        BRA TEST\nPRIME   BSR PRDEC\n        LDAA #' '\n        JSR OUTCH\nNOPE    INC N\n        LDAA N\n        CMPA #252\n        BNE NEXT\n        SWI\n\n; N dezimal ausgeben\nPRDEC   LDAA N\n        LDAB #100\n        BSR DIGIT\n        LDAB #10\n        BSR DIGIT\n        ADDA #'0'\n        JSR OUTCH\n        RTS\nDIGIT   PSHB\n        STAB DIV\n        LDAB #'0'\nDG1     CMPA DIV\n        BCS DG2\n        SUBA DIV\n        INCB\n        BRA DG1\nDG2     PSHA\n        TBA\n        JSR OUTCH\n        PULA\n        PULB\n        RTS\n\nN       RMB 1\nDIV     RMB 1\n"], ["Interrupt-Z\u00e4hler", "; Interrupt-Zaehler: jeder Druck auf IRQ zaehlt die LEDs hoch\nLEDS    EQU $8010\nIRQVEC  EQU $7F82       ; Sprungziel im RAM\n\n        ORG $0100\nSTART   CLR LEDS\n        LDX #HANDLER\n        STX IRQVEC\n        CLI             ; Interrupts erlauben\nLOOP    WAI             ; schlafen bis IRQ\n        BRA LOOP\n\nHANDLER INC LEDS\n        RTI\n"]];
+const BASIC = "; =============================================================\n;  MINI-BASIC 1.0 fuer den MINI-68 (MC6800), ROM ab $C000\n;  Ganzzahlen -32768..32767, Variablen A-Z\n; =============================================================\nACIAS   EQU $8000\nACIAD   EQU $8001\nMOUT    EQU $E006       ; Monitor: Zeichen ausgeben\nMWARM   EQU $E012       ; Monitor: Warmstart\nPROG    EQU $1000       ; Programmspeicher\nLIMIT   EQU $7000\nSTACK   EQU $7EFF\n\n; ---- Zeropage ----\nTXT     EQU $00         ; Zeiger in den Quelltext\nCURLN   EQU $02         ; aktuelle Zeile (0 = Direktmodus)\nPEND    EQU $04         ; Programmende\nLNUM    EQU $06\nT1      EQU $08\nT2      EQU $0A\nRM      EQU $0C\nSIGN    EQU $0E\nCNT     EQU $0F\nVARS    EQU $10         ; 26 x 2 Byte bis $43\nSRC     EQU $44\nDST     EQU $46\nXT      EQU $48\nFSP     EQU $4A         ; FOR-Stapel\nGSP     EQU $4C         ; GOSUB-Stapel\nSEED    EQU $4E\nMAGIC   EQU $50\nCOL     EQU $52\nBUFP    EQU $53\nBUFS    EQU $55         ; Puffergrenze\nQUOTE   EQU $57\nFVAR    EQU $58         ; Adresse der Laufvariablen\nNLEN    EQU $5A\nSAVT    EQU $5C\nKHEAD   EQU $5E         ; Tastaturpuffer (Vorauseingabe)\nKTAIL   EQU $5F\nKPTR    EQU $60         ; 2 Byte, High-Byte fest $0D\nLBUF    EQU $80         ; Eingabezeile\nLBEND   EQU $DF\nIBUF    EQU $E0         ; INPUT-Puffer\nIBEND   EQU $FE\nFSTK    EQU $0E00       ; 16 FOR-Eintraege zu 9 Byte\nFEND    EQU $0E90\nGSTK    EQU $0F00       ; 32 GOSUB-Eintraege zu 4 Byte\nGEND    EQU $0F80\n\n        ORG $C000\n        LDS #STACK\n        CLR KHEAD\n        CLR KTAIL\n        LDAA #$0D\n        STAA KPTR\n        LDX MAGIC\n        CPX #$B451\n        BNE COLD\n        LDX #BANNER\n        JSR PSTR\n        JMP READY\nCOLD    LDX #$B451\n        STX MAGIC\n        LDX #$2B7D\n        STX SEED\n        JSR CLRPRG\n        LDX #BANNER\n        JSR PSTR\n\nREADY   LDS #STACK\n        JSR STKINI\n        TST COL\n        BEQ RD0\n        JSR CRLF\nRD0     LDX #OKTXT\n        JSR PSTR\nMAIN    LDS #STACK\n        CLR CURLN\n        CLR CURLN+1\n        LDX #LBUF\n        STX TXT\n        LDAA #LBEND\n        STAA BUFS+1\n        JSR RDLINE\n        JSR SKIPSP\n        CMPA #0\n        BEQ MAIN\n        JSR ISDIG\n        BCS DIRECT\n        JMP EDIT\nDIRECT  JMP EXEC\n\nCLRPRG  LDX #PROG\n        STX PEND\nCLRVAR  LDX #VARS\n        LDAB #52\nCV1     CLR 0,X\n        INX\n        DECB\n        BNE CV1\nSTKINI  LDX #FSTK\n        STX FSP\n        LDX #GSTK\n        STX GSP\n        RTS\n\n; ---- Zeile eingeben: TXT zeigt auf den Puffer ----\nRDLINE  LDX TXT\n        STX BUFP\n        CLR QUOTE\nRL1     JSR GETC\n        CMPA #13\n        BEQ RLEND\n        CMPA #8\n        BEQ RLBS\n        CMPA #127\n        BEQ RLBS\n        CMPA #27\n        BEQ RLESC\n        CMPA #3\n        BEQ RLESC\n        CMPA #32\n        BCS RL1\n        CMPA #'\"\n        BNE RL2\n        COM QUOTE\nRL2     TST QUOTE\n        BNE RL3\n        CMPA #'a\n        BCS RL3\n        CMPA #'z\n        BHI RL3\n        SUBA #$20\nRL3     LDAB BUFP+1\n        CMPB BUFS+1\n        BEQ RL1         ; Zeile voll\n        LDX BUFP\n        STAA 0,X\n        INX\n        STX BUFP\n        JSR PUTC\n        BRA RL1\nRLBS    LDX BUFP\n        CPX TXT\n        BEQ RL1\n        DEX\n        STX BUFP\n        LDAA 0,X\n        CMPA #'\"\n        BNE RLB1\n        COM QUOTE\nRLB1    LDAA #8\n        JSR PUTC\n        LDAA #32\n        JSR PUTC\n        LDAA #8\n        JSR PUTC\n        BRA RL1\nRLESC   JSR CRLF\n        JMP STOPPD\nRLEND   LDX BUFP\n        CLR 0,X\n        JMP CRLF\n\nGETC    LDAA KHEAD      ; erst den Puffer leeren\n        CMPA KTAIL\n        BEQ GC0\n        STAA KPTR+1\n        INC KHEAD\n        LDX KPTR\n        LDAA 0,X\n        RTS\nGC0     LDX SEED        ; beim Warten den Zufall ruehren\nGC1     INX\n        LDAA ACIAS\n        ASRA\n        BCC GC1\n        STX SEED\n        LDAA ACIAD\n        ANDA #$7F\n        RTS\n\nPUTC    JSR MOUT\n        CMPA #13\n        BNE PU1\n        CLR COL\nPU1     CMPA #32\n        BCS PU2\n        INC COL\nPU2     CMPA #8\n        BNE PU3\n        DEC COL\n        DEC COL\nPU3     RTS\nCRLF    LDAA #13\n        BSR PUTC\n        LDAA #10\n        BRA PUTC\nPSTR    LDAA 0,X\n        BEQ PU3\n        BSR PUTC\n        INX\n        BRA PSTR\n\n; ---- Hilfsroutinen fuer den Text ----\nSKIPSP  LDX TXT\nSK1     LDAA 0,X\n        CMPA #32\n        BNE SK2\n        INX\n        BRA SK1\nSK2     STX TXT\n        RTS\nADV     LDX TXT\n        INX\n        STX TXT\n        RTS\n; C=0 wenn A eine Ziffer ist\nISDIG   CMPA #'0\n        BCS ID1\n        CMPA #':\n        BCC ID2\n        CLC\nID1     RTS\nID2     SEC\n        RTS\nISLET   CMPA #'A\n        BCS ID1\n        CMPA #'[\n        BCC ID2\n        CLC\n        RTS\n; Zeichen B verlangen\nEXPECT  PSHB\n        JSR SKIPSP\n        PULB\n        CBA\n        BNE SYNERR\n        BRA ADV\n; Wort ab X im Text? C=0 und TXT dahinter, sonst C=1\nMATCH   STX XT\n        JSR SKIPSP\n        LDX TXT\n        STX SRC\nMA1     LDX XT\n        LDAB 0,X\n        BEQ MAOK\n        INX\n        STX XT\n        LDX SRC\n        LDAA 0,X\n        CBA\n        BNE MANO\n        INX\n        STX SRC\n        BRA MA1\nMAOK    LDX SRC\n        STX TXT\n        CLC\n        RTS\nMANO    SEC\n        RTS\n\n; ---- Fehler ----\nSYNERR  LDX #E_SYN\n        BRA ERROR\nLINERR  LDX #E_LINE\n        BRA ERROR\nDIVERR  LDX #E_DIV\n        BRA ERROR\nMEMERR  LDX #E_MEM\n        BRA ERROR\nNXTERR  LDX #E_NEXT\n        BRA ERROR\nRETERR  LDX #E_RET\nERROR   STX XT\n        LDS #STACK\n        TST COL\n        BEQ ER1\n        JSR CRLF\nER1     LDAA #'?\n        JSR PUTC\n        LDX XT\nER2     JSR PSTR\n        JSR INLINE\n        JMP READY\nINLINE  LDX CURLN\n        BEQ IL1\n        LDX #T_IN\n        JSR PSTR\n        LDX CURLN\n        LDAA 0,X\n        LDAB 1,X\n        JSR PRNUM\nIL1     RTS\nSTOPPD  LDS #STACK\n        TST COL\n        BEQ ST1\n        JSR CRLF\nST1     LDX #T_STOP\n        BRA ER2\n; ESC oder Ctrl-C bricht ab, anderes wird aufgehoben\nBREAK   LDAA ACIAS\n        ASRA\n        BCC BK1\n        LDAB KTAIL\n        INCB\n        CMPB KHEAD      ; Puffer voll?\n        BEQ BK1\n        LDAA ACIAD\n        ANDA #$7F\n        CMPA #27\n        BEQ BKSTOP\n        CMPA #3\n        BEQ BKSTOP\n        LDAB KTAIL\n        STAB KPTR+1\n        LDX KPTR\n        STAA 0,X\n        INC KTAIL\nBK1     RTS\nBKSTOP  CLR KHEAD\n        CLR KTAIL\n        JMP STOPPD\n\n; ---- Anweisung ausfuehren ----\nEXEC    JSR SKIPSP\n        CMPA #0\n        BEQ NEXTST\n        LDX #KEYS\nEX1     STX T1\n        JSR MATCH\n        BCS EX2\n        LDX XT          ; steht auf der 0 hinter dem Wort\n        LDX 1,X\n        JMP 0,X\nEX2     LDX T1\nEX3     LDAA 0,X\n        INX\n        CMPA #0\n        BNE EX3\n        INX\n        INX\n        LDAA 0,X\n        BNE EX1\n        JMP LET\n\n; Ende einer Anweisung\nNEXTST  JSR SKIPSP\n        CMPA #':\n        BNE NS1\n        JSR ADV\n        BRA EXEC\nNS1     CMPA #0\n        BEQ NS2\n        JMP SYNERR\nNS2\nNEXTLN  LDX CURLN\n        BEQ DONE\n        LDAB 2,X\n        JSR ADDXB\n        CPX PEND\n        BEQ DONE\n; Zeile ab X beginnen\nRUNAT   STX CURLN\n        INX\n        INX\n        INX\n        STX TXT\n        JSR BREAK\n        BRA EXEC\nDONE    JMP READY\n\nADDXB   STX XT\n        ADDB XT+1\n        STAB XT+1\n        LDAB XT\n        ADCB #0\n        STAB XT\n        LDX XT\n        RTS\n\n; ---- Befehle ----\nC_NEW   JSR CLRPRG\n        JMP READY\nC_END   JMP READY\nC_BYE   JMP MWARM\nC_REM   JMP NEXTLN\nC_RUN   JSR CLRVAR\n        LDX #PROG\n        CPX PEND\n        BEQ DONE\n        BRA RUNAT\n\nC_GOTO  JSR EXPR\nGOLINE  STAA LNUM\n        STAB LNUM+1\n        JSR FIND\n        BCS GOERR\n        BRA RUNAT\nGOERR   JMP LINERR\n\nC_GOSUB JSR EXPR\n        STAA LNUM\n        STAB LNUM+1\n        LDX GSP\n        CPX #GEND\n        BEQ GSERR\n        LDAA CURLN\n        STAA 0,X\n        LDAA CURLN+1\n        STAA 1,X\n        LDAA TXT\n        STAA 2,X\n        LDAA TXT+1\n        STAA 3,X\n        INX\n        INX\n        INX\n        INX\n        STX GSP\n        LDAA LNUM\n        LDAB LNUM+1\n        BRA GOLINE\nGSERR   JMP MEMERR\n\nC_RET   LDX GSP\n        CPX #GSTK\n        BEQ REERR\n        DEX\n        DEX\n        DEX\n        DEX\n        STX GSP\n        LDAA 0,X\n        STAA CURLN\n        LDAA 1,X\n        STAA CURLN+1\n        LDAA 2,X\n        STAA TXT\n        LDAA 3,X\n        STAA TXT+1\n        JMP NEXTST\nREERR   JMP RETERR\n\nC_IF    JSR EXPR\n        ABA\n        ADCA #0\n        TSTA\n        BEQ C_REM\n        LDX #W_THEN\n        JSR MATCH\n        JSR SKIPSP\n        JSR ISDIG\n        BCC C_GOTO\n        JMP EXEC\n\n; Variable lesen: X = Adresse\nGETVAR  JSR SKIPSP\n        JSR ISLET\n        BCS GVERR\n        SUBA #'A\n        ASLA\n        ADDA #VARS\n        STAA XT+1\n        CLR XT\n        JSR ADV\n        LDX XT\n        RTS\nGVERR   JMP SYNERR\n\nLET     JSR GETVAR\n        STX DST\n        LDX DST\n        PSHB\n        LDAA DST+1\n        PSHA\n        LDAB #'=\n        JSR EXPECT\n        JSR EXPR\n        STAA T1\n        STAB T1+1\n        PULA\n        STAA DST+1\n        CLR DST\n        PULB\n        LDX DST\n        LDAA T1\n        STAA 0,X\n        LDAA T1+1\n        STAA 1,X\n        JMP NEXTST\n\nC_POKE  JSR EXPR\n        PSHB\n        PSHA\n        LDAB #',\n        JSR EXPECT\n        JSR EXPR\n        STAB CNT\n        PULA\n        STAA XT\n        PULB\n        STAB XT+1\n        LDX XT\n        LDAA CNT\n        STAA 0,X\n        JMP NEXTST\n\n; ---- PRINT ----\nC_PRINT JSR SKIPSP\n        CMPA #0\n        BEQ PR_NL\n        CMPA #':\n        BEQ PR_NL\nPR1     JSR SKIPSP\n        CMPA #'\"\n        BNE PR3\n        JSR ADV\nPR2     LDX TXT\n        LDAA 0,X\n        BEQ PRSEP\n        JSR ADV\n        CMPA #'\"\n        BEQ PRSEP\n        JSR PUTC\n        BRA PR2\nPR3     LDX #W_CHR\n        JSR MATCH\n        BCS PR4\n        JSR PAREN\n        TBA\n        JSR PUTC\n        BRA PRSEP\nPR4     JSR EXPR\n        JSR PRNUM\nPRSEP   JSR SKIPSP\n        CMPA #';\n        BEQ PRSEM\n        CMPA #',\n        BNE PR_NL\n        JSR ADV\nPRTAB   LDAA #32\n        JSR PUTC\n        LDAA COL\n        ANDA #7\n        BNE PRTAB\n        BRA PRMORE\nPRSEM   JSR ADV\nPRMORE  JSR SKIPSP\n        CMPA #0\n        BEQ PRDONE\n        CMPA #':\n        BNE PR1\nPRDONE  JMP NEXTST\nPR_NL   JSR CRLF\n        JMP NEXTST\n\n; ---- INPUT [\"Text\";] Variable ----\nC_INPUT JSR SKIPSP\n        CMPA #'\"\n        BNE IN2\n        JSR ADV\nIN1     LDX TXT\n        LDAA 0,X\n        BEQ IN2\n        JSR ADV\n        CMPA #'\"\n        BEQ IN1B\n        JSR PUTC\n        BRA IN1\nIN1B    LDAB #';\n        JSR EXPECT\nIN2     JSR GETVAR\n        STX FVAR\nIN3\n        LDAA #'?\n        JSR PUTC\n        LDAA #32\n        JSR PUTC\n        LDX TXT\n        STX SAVT\n        LDX #IBUF\n        STX TXT\n        LDAA #IBEND\n        STAA BUFS+1\n        JSR RDLINE\n        JSR SKIPSP\n        CMPA #0\n        BNE IN4\n        LDX SAVT\n        STX TXT\n        BRA IN3         ; leere Eingabe: noch einmal\nIN4     JSR EXPR\n        LDX FVAR\n        STAA 0,X\n        STAB 1,X\n        LDX SAVT\n        STX TXT\n        JMP NEXTST\n\n; ---- FOR v=a TO b [STEP s] ----\nC_FOR   JSR GETVAR\n        STX FVAR\n        LDAB #'=\n        JSR EXPECT\n        JSR EXPR\n        LDX FVAR\n        STAA 0,X\n        STAB 1,X\n        LDX #W_TO\n        JSR MATCH\n        BCS FORSYN\n        LDX FVAR\n        STX SAVT\n        JSR EXPR\n        PSHB\n        PSHA            ; Grenze\n        LDX #W_STEP\n        JSR MATCH\n        BCS FO1\n        JSR EXPR\n        BRA FO2\nFO1     CLRA\n        LDAB #1\nFO2     PSHB\n        PSHA            ; Schrittweite\n        LDX FSP         ; alte Schleife gleicher Variable verwerfen\nFO3     CPX #FSTK\n        BEQ FO5\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        LDAA 0,X\n        CMPA SAVT+1\n        BNE FO3\n        STX FSP\nFO5     LDX FSP\n        CPX #FEND\n        BEQ FORMEM\n        LDAA SAVT+1\n        STAA 0,X\n        PULA\n        PULB\n        STAA 3,X\n        STAB 4,X\n        PULA\n        PULB\n        STAA 1,X\n        STAB 2,X\n        LDAA CURLN\n        STAA 5,X\n        LDAA CURLN+1\n        STAA 6,X\n        LDAA TXT\n        STAA 7,X\n        LDAA TXT+1\n        STAA 8,X\n        LDAB #9\n        JSR ADDXB\n        STX FSP\n        JMP NEXTST\nFORSYN  JMP SYNERR\nFORMEM  JMP MEMERR\n\nC_NEXT  CLR SIGN        ; 1 = Variable genannt\n        JSR SKIPSP\n        JSR ISLET\n        BCS NX1\n        JSR GETVAR\n        STX FVAR\n        INC SIGN\nNX1     LDX FSP\n        CPX #FSTK\n        BEQ NXERR\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        DEX\n        TST SIGN\n        BEQ NX2\n        LDAA 0,X\n        CMPA FVAR+1\n        BEQ NX2\n        STX FSP\n        BRA NX1\nNXERR   JMP NXTERR\nNX2     STX SAVT        ; Eintrag\n        LDAA 0,X\n        STAA DST+1\n        CLR DST\n        LDAA 3,X\n        STAA T2\n        LDAB 4,X\n        STAB T2+1\n        LDX DST\n        LDAA 0,X\n        LDAB 1,X\n        ADDB T2+1\n        ADCA T2\n        BVS NXOUT       ; Ueberlauf beendet die Schleife\n        STAA 0,X\n        STAB 1,X\n        LDX SAVT\n        STAA T1\n        STAB T1+1\n        LDAA 1,X\n        STAA T2\n        LDAA 2,X\n        STAA T2+1\n        JSR COMPAR      ; 1 kleiner, 2 gleich, 4 groesser\n        LDX SAVT\n        TST 3,X\n        BMI NXNEG\n        CMPA #4\n        BEQ NXOUT\n        BRA NXLOOP\nNXNEG   CMPA #1\n        BEQ NXOUT\nNXLOOP  LDAA 5,X\n        STAA CURLN\n        LDAA 6,X\n        STAA CURLN+1\n        LDAA 7,X\n        STAA TXT\n        LDAA 8,X\n        STAA TXT+1\n        JSR BREAK\n        JMP NEXTST\nNXOUT   LDX SAVT\n        STX FSP\n        JMP NEXTST\n\n; ---- LIST [ab] ----\nC_LIST  CLR LNUM\n        CLR LNUM+1\n        JSR SKIPSP\n        JSR ISDIG\n        BCS LI0\n        JSR NUMBER\n        STAA LNUM\n        STAB LNUM+1\nLI0     JSR FIND\n        STX SRC\nLI1     LDX SRC\n        CPX PEND\n        BEQ LI3\n        LDAA 0,X\n        LDAB 1,X\n        JSR PRNUM\n        LDAA #32\n        JSR PUTC\n        LDX SRC\n        INX\n        INX\n        INX\nLI2     LDAA 0,X\n        INX\n        CMPA #0\n        BEQ LI2E\n        JSR PUTC\n        BRA LI2\nLI2E    STX SRC\n        JSR CRLF\n        JSR BREAK\n        BRA LI1\nLI3     JMP READY\n\n; ---- Zeile LNUM suchen: X = Satz, C=0 gefunden ----\nFIND    LDX #PROG\nFI1     CPX PEND\n        BEQ FINO\n        LDAA 0,X\n        CMPA LNUM\n        BHI FINO\n        BCS FI2\n        LDAA 1,X\n        CMPA LNUM+1\n        BHI FINO\n        BCS FI2\n        CLC\n        RTS\nFI2     LDAB 2,X\n        JSR ADDXB\n        BRA FI1\nFINO    SEC\n        RTS\n\n; ---- Programmzeile einfuegen, ersetzen, loeschen ----\nEDIT    JSR NUMBER\n        STAA LNUM\n        STAB LNUM+1\n        LDX TXT\n        LDAA 0,X\n        CMPA #32\n        BNE ED0\n        JSR ADV\nED0     JSR FIND\n        STX SAVT\n        BCS ED2\n        STX DST         ; alte Zeile entfernen\n        LDAB 2,X\n        JSR ADDXB\n        STX SRC\nED1     LDX SRC\n        CPX PEND\n        BEQ ED1E\n        LDAA 0,X\n        INX\n        STX SRC\n        LDX DST\n        STAA 0,X\n        INX\n        STX DST\n        BRA ED1\nED1E    LDX DST\n        STX PEND\nED2     LDX TXT\n        LDAB #3\nED3     INCB\n        LDAA 0,X\n        INX\n        CMPA #0\n        BNE ED3\n        CMPB #4\n        BEQ EDDONE      ; nur Nummer: loeschen\n        STAB NLEN\n        LDX PEND\n        JSR ADDXB\n        STX DST         ; neues Ende\n        LDAA DST        ; CPX setzt beim 6800 kein C\n        CMPA #$70\n        BCC EDMEM\n        LDX PEND\n        STX SRC\n        LDX DST\n        STX PEND\nED4     LDX SRC         ; Rest nach oben schieben\n        CPX SAVT\n        BEQ ED5\n        DEX\n        STX SRC\n        LDAA 0,X\n        LDX DST\n        DEX\n        STX DST\n        STAA 0,X\n        BRA ED4\nED5     LDX SAVT\n        LDAA LNUM\n        STAA 0,X\n        LDAA LNUM+1\n        STAA 1,X\n        LDAA NLEN\n        STAA 2,X\n        INX\n        INX\n        INX\n        STX DST\nED6     LDX TXT\n        LDAA 0,X\n        INX\n        STX TXT\n        LDX DST\n        STAA 0,X\n        INX\n        STX DST\n        CMPA #0\n        BNE ED6\nEDDONE  JSR STKINI\n        JMP MAIN\nEDMEM   JMP MEMERR\n\n; =============== Ausdruecke: Ergebnis in A:B ===============\nEXPR    JSR SUM\n        PSHB\n        PSHA\n        CLRB\nREL     JSR SKIPSP\n        CMPA #'<\n        BNE RE1\n        ORAB #1\n        BRA RE3\nRE1     CMPA #'=\n        BNE RE2\n        ORAB #2\n        BRA RE3\nRE2     CMPA #'>\n        BNE RE4\n        ORAB #4\nRE3     JSR ADV\n        BRA REL\nRE4     CMPB #0\n        BNE RE5\n        PULA\n        PULB\n        RTS\nRE5     PSHB\n        JSR SUM\n        STAA T2\n        STAB T2+1\n        PULB\n        STAB CNT\n        PULA\n        STAA T1\n        PULA\n        STAA T1+1\n        JSR COMPAR\n        CLRB\n        BITA CNT\n        BEQ RE6\n        INCB\nRE6     CLRA\n        RTS\n; T1 mit T2 vergleichen (mit Vorzeichen): A = 1, 2 oder 4\nCOMPAR  LDAA T1\n        LDAB T1+1\n        SUBB T2+1\n        SBCA T2\n        BLT CPLT\n        LDAA T1\n        CMPA T2\n        BNE CPGT\n        LDAA T1+1\n        CMPA T2+1\n        BNE CPGT\n        LDAA #2\n        RTS\nCPLT    LDAA #1\n        RTS\nCPGT    LDAA #4\n        RTS\n\nSUM     JSR TERM\nSU1     PSHB\n        PSHA\n        JSR SKIPSP\n        CMPA #'+\n        BEQ SUADD\n        CMPA #'-\n        BEQ SUSUB\n        PULA\n        PULB\n        RTS\nSUADD   JSR ADV\n        JSR TERM\n        STAA T2\n        STAB T2+1\n        PULA\n        PULB\n        ADDB T2+1\n        ADCA T2\n        BRA SU1\nSUSUB   JSR ADV\n        JSR TERM\n        STAA T2\n        STAB T2+1\n        PULA\n        PULB\n        SUBB T2+1\n        SBCA T2\n        BRA SU1\n\nTERM    JSR FACTOR\nTE1     PSHB\n        PSHA\n        JSR SKIPSP\n        CMPA #'*\n        BEQ TEOP\n        CMPA #'/\n        BEQ TEOP\n        CMPA #'%\n        BEQ TEOP\n        PULA\n        PULB\n        RTS\nTEOP    PSHA            ; Operator\n        JSR ADV\n        JSR FACTOR\n        STAA T2\n        STAB T2+1\n        PULA\n        STAA CNT\n        PULA\n        STAA T1\n        PULA\n        STAA T1+1\n        LDAA CNT\n        CMPA #'*\n        BNE TEDIV\n        JSR MUL\n        BRA TE1\nTEDIV   PSHA\n        JSR DIVIDE\n        PULA\n        CMPA #'%\n        BEQ TEMOD\n        LDAA T1\n        LDAB T1+1\n        BRA TE1\nTEMOD   LDAA RM\n        LDAB RM+1\n        BRA TE1\n\nNEGAB   COMA\n        COMB\n        ADDB #1\n        ADCA #0\n        RTS\n\n; A:B = T1 * T2 (untere 16 Bit)\nMUL     CLRA\n        CLRB\n        PSHA\n        LDAA #16\n        STAA CNT\n        PULA\nMU1     ASLB\n        ROLA\n        ASL T1+1\n        ROL T1\n        BCC MU2\n        ADDB T2+1\n        ADCA T2\nMU2     DEC CNT\n        BNE MU1\n        RTS\n\n; T1 = T1 / T2, RM = Rest (mit Vorzeichen)\nDIVIDE  LDAA T2\n        ORAA T2+1\n        BEQ DVZERO\n        CLR SIGN\n        LDAA T1\n        BPL DV1\n        LDAB T1+1\n        BSR NEGAB\n        STAA T1\n        STAB T1+1\n        LDAA #3         ; Bit0 Quotient, Bit1 Rest\n        STAA SIGN\nDV1     LDAA T2\n        BPL DV2\n        LDAB T2+1\n        BSR NEGAB\n        STAA T2\n        STAB T2+1\n        LDAA SIGN\n        EORA #1\n        STAA SIGN\nDV2     BSR UDIV\n        LDAA SIGN\n        BITA #1\n        BEQ DV3\n        LDAA T1\n        LDAB T1+1\n        BSR NEGAB\n        STAA T1\n        STAB T1+1\nDV3     LDAA SIGN\n        BITA #2\n        BEQ DV4\n        LDAA RM\n        LDAB RM+1\n        BSR NEGAB\n        STAA RM\n        STAB RM+1\nDV4     RTS\nDVZERO  JMP DIVERR\nUDIV    CLR RM\n        CLR RM+1\n        LDAA #16\n        STAA CNT\nUD1     ASL T1+1\n        ROL T1\n        ROL RM+1\n        ROL RM\n        LDAA RM\n        LDAB RM+1\n        SUBB T2+1\n        SBCA T2\n        BCS UD2\n        STAA RM\n        STAB RM+1\n        INC T1+1\nUD2     DEC CNT\n        BNE UD1\n        RTS\n\nFACTOR  JSR SKIPSP\n        CMPA #'-\n        BNE FA1\n        JSR ADV\n        BSR FACTOR\n        JMP NEGAB\nFA1     CMPA #'(\n        BNE FA2\nPAREN   LDAB #'(\n        JSR EXPECT\n        JSR EXPR\n        PSHB\n        PSHA\n        LDAB #')\n        JSR EXPECT\n        PULA\n        PULB\n        RTS\nFA2     JSR ISDIG\n        BCS FA3\n        JMP NUMBER\nFA3     CMPA #'$\n        BEQ HEXNUM\n        LDX #W_PEEK\n        JSR MATCH\n        BCS FA4\n        BSR PAREN\n        STAA XT\n        STAB XT+1\n        LDX XT\n        LDAB 0,X\n        CLRA\n        RTS\nFA4     LDX #W_ABS\n        JSR MATCH\n        BCS FA5\n        BSR PAREN\n        TSTA\n        BPL FA4E\n        JMP NEGAB\nFA4E    RTS\nFA5     LDX #W_RND\n        JSR MATCH\n        BCS FA6\n        BSR PAREN\n        PSHB\n        PSHA\n        LDX SEED        ; Seed = Seed * 25173 + 13849\n        STX T1\n        LDX #25173\n        STX T2\n        JSR MUL\n        ADDB #$19\n        ADCA #$36\n        STAA SEED\n        STAB SEED+1\n        LSRA\n        RORB\n        STAA T1\n        STAB T1+1\n        PULA\n        PULB\n        STAA T2\n        STAB T2+1\n        ORAA T2+1\n        BNE FA5B\n        JMP DIVERR\nFA5B\n        JSR UDIV\n        LDAA RM\n        LDAB RM+1\n        ADDB #1\n        ADCA #0\n        RTS\nFA6     JSR GETVAR\n        LDAA 0,X\n        LDAB 1,X\n        RTS\n\nHEXNUM  JSR ADV\n        CLRA\n        CLRB\n        PSHB\n        PSHA\nHX1     LDX TXT\n        LDAA 0,X\n        SUBA #'0\n        BCS HXEND\n        CMPA #9\n        BLS HX2\n        SUBA #7\n        CMPA #10\n        BCS HXEND\n        CMPA #15\n        BHI HXEND\nHX2     STAA CNT\n        PULA\n        PULB\n        ASLB\n        ROLA\n        ASLB\n        ROLA\n        ASLB\n        ROLA\n        ASLB\n        ROLA\n        ORAB CNT\n        PSHB\n        PSHA\n        JSR ADV\n        BRA HX1\nHXEND   PULA\n        PULB\n        RTS\n\n; Dezimalzahl ab TXT nach A:B\nNUMBER  CLR T1\n        CLR T1+1\nNU1     LDX TXT\n        LDAA 0,X\n        JSR ISDIG\n        BCS NUEND\n        SUBA #'0\n        STAA CNT\n        JSR ADV\n        LDAA T1\n        LDAB T1+1\n        ASLB\n        ROLA            ; x2\n        STAA T2\n        STAB T2+1\n        ASLB\n        ROLA\n        ASLB\n        ROLA            ; x8\n        ADDB T2+1\n        ADCA T2         ; x10\n        ADDB CNT\n        ADCA #0\n        STAA T1\n        STAB T1+1\n        BRA NU1\nNUEND   LDAA T1\n        LDAB T1+1\n        RTS\n\n; A:B mit Vorzeichen dezimal ausgeben\nPRNUM   TSTA\n        BPL PN0\n        JSR NEGAB\n        PSHA\n        LDAA #'-\n        JSR PUTC\n        PULA\nPN0     STAA T1\n        STAB T1+1\n        CLR SIGN        ; schon eine Ziffer gedruckt?\n        LDX #POWERS\nPN1     LDAB #'0\nPN2     LDAA T1+1\n        SUBA 1,X\n        PSHA\n        LDAA T1\n        SBCA 0,X\n        BCS PN3\n        STAA T1\n        PULA\n        STAA T1+1\n        INCB\n        BRA PN2\nPN3     PULA\n        CMPB #'0\n        BNE PN4\n        TST SIGN\n        BNE PN4\n        TST 1,X\n        BEQ PN5\n        LDAA 1,X\n        CMPA #1\n        BNE PN5\nPN4     TBA\n        JSR PUTC\n        INC SIGN\nPN5     INX\n        INX\n        CPX #POWEND\n        BNE PN1\n        RTS\n\n; ---- Tabellen ----\nPOWERS  FDB 10000,1000,100,10,1\nPOWEND\nKEYS    FCC \"PRINT\"\n        FCB 0\n        FDB C_PRINT\n        FCC \"?\"\n        FCB 0\n        FDB C_PRINT\n        FCC \"INPUT\"\n        FCB 0\n        FDB C_INPUT\n        FCC \"IF\"\n        FCB 0\n        FDB C_IF\n        FCC \"GOTO\"\n        FCB 0\n        FDB C_GOTO\n        FCC \"GOSUB\"\n        FCB 0\n        FDB C_GOSUB\n        FCC \"RETURN\"\n        FCB 0\n        FDB C_RET\n        FCC \"FOR\"\n        FCB 0\n        FDB C_FOR\n        FCC \"NEXT\"\n        FCB 0\n        FDB C_NEXT\n        FCC \"POKE\"\n        FCB 0\n        FDB C_POKE\n        FCC \"REM\"\n        FCB 0\n        FDB C_REM\n        FCC \"END\"\n        FCB 0\n        FDB C_END\n        FCC \"STOP\"\n        FCB 0\n        FDB C_END\n        FCC \"LIST\"\n        FCB 0\n        FDB C_LIST\n        FCC \"RUN\"\n        FCB 0\n        FDB C_RUN\n        FCC \"NEW\"\n        FCB 0\n        FDB C_NEW\n        FCC \"BYE\"\n        FCB 0\n        FDB C_BYE\n        FCC \"LET\"\n        FCB 0\n        FDB LET\n        FCB 0\nW_THEN  FCC \"THEN\"\n        FCB 0\nW_TO    FCC \"TO\"\n        FCB 0\nW_STEP  FCC \"STEP\"\n        FCB 0\nW_CHR   FCC \"CHR$\"\n        FCB 0\nW_PEEK  FCC \"PEEK\"\n        FCB 0\nW_ABS   FCC \"ABS\"\n        FCB 0\nW_RND   FCC \"RND\"\n        FCB 0\n\nBANNER  FCB 13,10\n        FCC \"MINI-BASIC 1.0\"\n        FCB 13,10,0\nOKTXT   FCC \"OK\"\n        FCB 13,10,0\nE_SYN   FCC \"SYNTAXFEHLER\"\n        FCB 0\nE_LINE  FCC \"ZEILE FEHLT\"\n        FCB 0\nE_DIV   FCC \"DIVISION DURCH NULL\"\n        FCB 0\nE_MEM   FCC \"SPEICHER VOLL\"\n        FCB 0\nE_NEXT  FCC \"NEXT OHNE FOR\"\n        FCB 0\nE_RET   FCC \"RETURN OHNE GOSUB\"\n        FCB 0\nT_IN    FCC \" IN \"\n        FCB 0\nT_STOP  FCC \"STOP\"\n        FCB 0\n";
+const BEXAMPLES = [["Zahlenraten", "10 PRINT \"ICH DENKE MIR EINE ZAHL VON 1 BIS 100.\"\n20 Z=RND(100):V=0\n30 INPUT \"DEIN TIPP\";T\n40 V=V+1\n50 IF T<Z THEN PRINT \"ZU KLEIN\":GOTO 30\n60 IF T>Z THEN PRINT \"ZU GROSS\":GOTO 30\n70 PRINT \"RICHTIG NACH \";V;\" VERSUCHEN!\"\n"], ["Primzahlen", "10 FOR N=2 TO 500\n20 FOR D=2 TO N/2\n30 IF N%D=0 THEN GOTO 60\n40 NEXT D\n50 PRINT N,\n60 NEXT N\n70 PRINT\n"], ["Lauflicht", "10 REM LAUFLICHT, ENDE MIT ESC\n20 L=1\n30 FOR I=1 TO 7:POKE $8010,L:GOSUB 100:L=L*2:NEXT I\n40 FOR I=1 TO 7:POKE $8010,L:GOSUB 100:L=L/2:NEXT I\n50 GOTO 30\n100 FOR W=1 TO 60:NEXT W:RETURN\n"], ["Mandelbrot", "10 REM MANDELBROT, AM BESTEN MIT 10 MHZ\n20 FOR B=-60 TO 60 STEP 8\n30 FOR A=-128 TO 36 STEP 4\n40 X=0:Y=0\n50 FOR I=0 TO 14\n60 U=X*X/64:W=Y*Y/64\n70 IF U+W>256 THEN GOTO 110\n80 Y=X*Y/32+B:X=U-W+A\n90 NEXT I\n100 PRINT \" \";:GOTO 120\n110 PRINT CHR$(46+I);\n120 NEXT A\n130 PRINT\n140 NEXT B\n"]];
+const $ = (id) => document.getElementById(id);
+const m = new Machine(MONITOR, BASIC), cpu = m.cpu;
+
+// ---- Terminal ----
+let lines = [''], col = 0, dirty = true;
+m.out = (c) => {
+  dirty = true;
+  const y = lines.length - 1;
+  if (c === 13) col = 0;
+  else if (c === 10) { lines.push(' '.repeat(col)); if (lines.length > 500) lines.shift(); }
+  else if (c === 8) col = Math.max(0, col - 1);
+  else if (c === 12) { lines = ['']; col = 0; }
+  else if (c >= 32 && c < 127) {
+    const s = lines[y].padEnd(col);
+    lines[y] = s.slice(0, col) + String.fromCharCode(c) + s.slice(col + 1); col++;
+  }
+};
+function drawTerm() {
+  const t = $('term'), last = lines[lines.length - 1].padEnd(col + 1);
+  t.textContent = lines.slice(0, -1).join('\n') + (lines.length > 1 ? '\n' : '') + last.slice(0, col);
+  const cur = document.createElement('span'); cur.id = 'cur'; cur.textContent = last[col];
+  t.append(cur, last.slice(col + 1));
+  t.scrollTop = t.scrollHeight;
+}
+const send = (s) => { for (const ch of s.replace(/\r?\n/g, '\r')) m.rx.push(ch.charCodeAt(0) & 127); };
+const kbd = $('kbd'), focusTerm = () => kbd.focus({ preventScroll: true });
+$('term').addEventListener('click', () => { if (!String(getSelection())) focusTerm(); });
+kbd.addEventListener('keydown', (e) => {
+  if (e.metaKey) return;
+  const map = { Enter: 13, Backspace: 8, Escape: 27, Tab: 9 };
+  if (e.key in map) { m.rx.push(map[e.key]); e.preventDefault(); }
+  else if (e.ctrlKey && /^[a-z]$/i.test(e.key)) { m.rx.push(e.key.toUpperCase().charCodeAt(0) - 64); e.preventDefault(); }
+});
+kbd.addEventListener('input', () => { send(kbd.value); kbd.value = ''; });
+kbd.addEventListener('paste', (e) => { e.preventDefault(); send(e.clipboardData.getData('text')); });
+
+// ---- Platine ----
+const ledEls = [], swEls = [];
+for (let bit = 7; bit >= 0; bit--) {
+  const l = document.createElement('div'); l.className = 'led'; l.innerHTML = '<i></i>' + bit; $('leds').append(l); ledEls[bit] = l.firstChild;
+  const s = document.createElement('div'); s.className = 'sw';
+  const b = document.createElement('button'); b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', 'Schalter ' + bit);
+  b.onclick = () => { m.switches ^= 1 << bit; b.setAttribute('aria-pressed', String(!!(m.switches & (1 << bit)))); };
+  s.append(b, String(bit)); $('sws').append(s); swEls[bit] = b;
+}
+let running = true;
+const setRun = (r) => { running = r; $('run').textContent = r ? 'Anhalten' : 'Weiterlaufen'; };
+$('reset').onclick = () => { m.rx.length = 0; m.leds = 0; cpu.reset(); setRun(true); };
+$('nmi').onclick = () => { cpu.nmiPending = true; setRun(true); };
+$('irq').onclick = () => { cpu.irqLine = true; };
+$('run').onclick = () => setRun(!running);
+$('step').onclick = () => { setRun(false); cpu.step(); };
+
+function drawState() {
+  for (let i = 0; i < 8; i++) ledEls[i].classList.toggle('on', !!(m.leds & (1 << i)));
+  const flags = 'HINZVC'.split('').map((f, i) => (cpu.cc & (32 >> i)) ? f : '·').join('');
+  const d = disasm((a) => m.peek(a), cpu.pc);
+  let t = `PC ${hex(cpu.pc,4)}  SP ${hex(cpu.sp,4)}  X ${hex(cpu.x,4)}\nA ${hex(cpu.a)}  B ${hex(cpu.b)}  CC ${flags}\nnächster Befehl: ${d.text}`;
+  if (cpu.illegal) t += `\nUngültiger Opcode $${hex(cpu.illegal.op)} bei $${hex(cpu.illegal.at,4)} – RESET oder NMI drücken.`;
+  else if (cpu.wai) t += '\nCPU wartet (WAI) auf IRQ oder NMI.';
+  $('regs').textContent = t;
+}
+
+let last = performance.now(), budget = 0;
+function frame(now) {
+  const dt = Math.min(50, now - last); last = now;
+  if (running) {
+    budget += dt * 1000 * +$('speed').value;
+    while (budget > 0) {
+      if (cpu.illegal && cpu.nmiPending) cpu.illegal = null;
+      if (cpu.illegal) { budget = 0; break; }
+      budget -= cpu.step();
+    }
+  }
+  if (dirty) { drawTerm(); dirty = false; }
+  drawState();
+  requestAnimationFrame(frame);
+}
+
+// ---- Assembler ----
+const listingText = (r) => r.listing.map((l) =>
+  (l.bytes.length ? hex(l.addr, 4) : '    ') + '  ' + l.bytes.slice(0, 4).map((b) => hex(b)).join(' ').padEnd(12) + (l.bytes.length > 4 ? '+ ' : '  ') + l.text).join('\n');
+function load() {
+  const r = assemble($('src').value);
+  $('lst').textContent = listingText(r);
+  if (!r.errors.length && !r.chunks.length) r.errors.push({ line: 1, msg: 'Kein Code erzeugt' });
+  if (!r.errors.length && r.chunks.some((c) => c.org + c.data.length > 0x7E00)) r.errors.push({ line: 1, msg: 'Programm muss unter $7E00 im RAM liegen (ORG $0100)' });
+  if (r.errors.length) { $('msg').textContent = r.errors.map((e) => `Zeile ${e.line}: ${e.msg}`).join('\n'); return null; }
+  for (const c of r.chunks) c.data.forEach((b, i) => { m.ram[c.org + i] = b; });
+  const start = r.symbols.START !== undefined ? r.symbols.START : r.chunks[0].org;
+  const n = r.chunks.reduce((s, c) => s + c.data.length, 0);
+  $('msg').textContent = `${n} Bytes geladen. Start mit G ${hex(start, 4)}`;
+  return start;
+}
+$('asm').onclick = load;
+$('go').onclick = () => {
+  const start = load(); if (start === null) return;
+  $('reset').onclick(); send('G' + hex(start, 4) + '\r'); focusTerm();
+};
+EXAMPLES.forEach((e, i) => $('ex').add(new Option(e[0], i)));
+let draft = null; try { draft = localStorage.getItem('mini68-src'); } catch (e) {}
+$('src').value = draft || EXAMPLES[0][1];
+$('ex').onchange = () => { $('src').value = EXAMPLES[+$('ex').value][1]; };
+$('src').addEventListener('input', () => { try { localStorage.setItem('mini68-src', $('src').value); } catch (e) {} });
+$('mlst').textContent = listingText(m.mon);
+$('blst').textContent = listingText(m.bas);
+BEXAMPLES.forEach((e, i) => $('bex').add(new Option(e[0], i)));
+let bdraft = null; try { bdraft = localStorage.getItem('mini68-bas'); } catch (e) {}
+$('bsrc').value = bdraft || BEXAMPLES[0][1];
+const bsave = () => { try { localStorage.setItem('mini68-bas', $('bsrc').value); } catch (e) {} };
+$('bex').onchange = () => { $('bsrc').value = BEXAMPLES[+$('bex').value][1]; bsave(); };
+$('bsrc').addEventListener('input', bsave);
+$('bgo').onclick = () => {
+  $('reset').onclick();
+  send('B\rNEW\r' + $('bsrc').value.split('\n').filter((l) => l.trim()).join('\r') + '\rRUN\r');
+  focusTerm(); $('term').scrollIntoView({ block: 'nearest' });
+};
+requestAnimationFrame(frame);
+</script></body></html>
